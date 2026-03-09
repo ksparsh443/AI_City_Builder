@@ -1,0 +1,18 @@
+node_modules
+dist
+.DS_Store
+*.log
+vitedist
+.env
+.env.*
+! .env.example
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.idea/
+.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
