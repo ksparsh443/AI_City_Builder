@@ -1,3 +1,5 @@
+import { NeuralLandmarks } from '../buildings/BuildingTypes';
+
 export class LandParcel {
     constructor(
         public id: string,
@@ -6,7 +8,8 @@ export class LandParcel {
         public width: number,
         public depth: number,
         public owner: string | null = null,
-        public buildingEid: number | null = null
+        public buildingEid: number | null = null,
+        public price: number = 5000
     ) {}
 
     public isOwnedBy(player: string): boolean {
@@ -17,6 +20,10 @@ export class LandParcel {
         return this.buildingEid === null;
     }
 }
+
+/** Block cells occupied by a landmark, keyed the same way as the parcel map. */
+const LANDMARK_CELLS = new Set(
+    NeuralLandmarks.map(l => `${Math.floor(l.pos.x / 125)}_${Math.floor(l.pos.z / 125)}`));
 
 export class LandManager {
     private parcels: Map<string, LandParcel> = new Map();
@@ -30,10 +37,23 @@ export class LandManager {
         for (let x = -range; x < range; x += this.parcelSize) {
             for (let z = -range; z < range; z += this.parcelSize) {
                 const distToOrigin = Math.sqrt(x*x + z*z);
-                if (distToOrigin < 150) continue; // Don't allow building in the center square
+                if (distToOrigin < 150) continue; // Reserve center square for player home
+
+                // Blocks already occupied by a NeuralLandmark are not for sale.
+                // GameEngine snaps landmarks to block centres, so without this
+                // you could buy the plot a landmark stands on and build a
+                // second tower straight through it.
+                const cellKey = `${Math.floor(x / this.parcelSize)}_${Math.floor(z / this.parcelSize)}`;
+                if (LANDMARK_CELLS.has(cellKey)) continue;
+
+                // Prices scale with distance: near center is premium, edges are cheap
+                // Range: $8,000 (near center, ~200m) to $800 (far edge, ~5000m)
+                const basePrice = 8000;
+                const price = Math.max(500, Math.floor(basePrice / (1 + distToOrigin / 500)));
+                const roundedPrice = Math.round(price / 100) * 100;
 
                 const id = `${Math.floor(x / this.parcelSize)}_${Math.floor(z / this.parcelSize)}`;
-                this.parcels.set(id, new LandParcel(id, x + this.parcelSize/2, z + this.parcelSize/2, this.parcelSize, this.parcelSize));
+                this.parcels.set(id, new LandParcel(id, x + this.parcelSize/2, z + this.parcelSize/2, this.parcelSize, this.parcelSize, null, null, roundedPrice));
             }
         }
     }

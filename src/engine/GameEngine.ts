@@ -6,6 +6,8 @@ import { BuildingType, BuildingConfigs, NeuralLandmarks } from '../buildings/Bui
 import { economySystem, globalResources } from '../simulation/EconomySystem';
 import { LandManager } from '../simulation/LandManager';
 import { UIOverlay } from '../ui/UIOverlay';
+import { BuildingBuilder } from '../rendering/BuildingBuilder';
+import { WORLD } from '../world/WorldConfig';
 
 export class GameEngine {
     world: any;
@@ -38,17 +40,25 @@ export class GameEngine {
             this.updatePlacementMesh();
         };
 
-        this.ui.onStartSimulation = async (charName, charColor, accessory) => {
+        this.ui.onStartSimulation = async (charName, charColor, accessory, suitIndex) => {
             this.ui.logFeed("SIMULATION PROTOCOL ACTIVATED.");
             this.ui.logFeed(`ARCHITECT [${charName.toUpperCase()}] DEPLOYED.`);
             this.ui.showNotification("SYSTEM ONLINE");
-            
-            await this.renderer.initPhysics();
-            this.renderer.deployCharacter(charColor, accessory);
-            
-            // Focus on canvas
-            const canvas = document.getElementById('game-canvas');
-            if (canvas) canvas.focus();
+
+            try {
+                await this.renderer.initPhysics();
+                this.renderer.deployCharacter(charColor, accessory, suitIndex);
+                (window as any).__GAME_STARTED__ = true;
+                this.ui.logFeed("PHYSICS ENGINE ONLINE. CLICK CANVAS TO LOCK CAMERA.");
+
+                // Focus on canvas
+                const canvas = document.getElementById('game-canvas');
+                if (canvas) canvas.focus();
+            } catch (err: any) {
+                this.ui.showNotification("PHYSICS INIT FAILED — RELOAD PAGE", true);
+                this.ui.logFeed(`[ERROR] ${err.message}`);
+                console.error("initPhysics failed:", err);
+            }
         };
 
         const geo = new THREE.BoxGeometry(10, 1, 10);
@@ -87,7 +97,8 @@ export class GameEngine {
         const oldLabels = document.querySelectorAll('.parcel-label');
         oldLabels.forEach(l => l.remove());
 
-        const range = 2500;
+        // Only offer parcels that are actually on dry land.
+        const range = Math.floor(WORLD.CITY_HALF / this.blockSize) * this.blockSize;
         const pSize = this.blockSize;
         const playerPos = this.renderer.characterMesh?.position || new THREE.Vector3();
         
@@ -131,7 +142,7 @@ export class GameEngine {
                             border: `1px solid ${isOwned ? '#3498db' : '#2ecc71'}`,
                             pointerEvents: 'none', zIndex: '100', display: 'none'
                         });
-                        label.innerHTML = isOwned ? `OWNER: ${p.owner}` : `FOR SALE: $5,000<br><small>STAND INSIDE TO BUY</small>`;
+                        label.innerHTML = isOwned ? `OWNER: ${p.owner}` : `FOR SALE: $${p.price.toLocaleString()}<br><small>STAND INSIDE TO BUY</small>`;
                         document.body.appendChild(label);
                         (mesh as any).htmlLabel = label;
                     }
@@ -142,23 +153,39 @@ export class GameEngine {
     }
 
     private spawnProceduralCity() {
-        const range = 5000;
-        for(let x = -range; x < range; x += this.blockSize) {
-            for(let z = -range; z < range; z += this.blockSize) {
-                if (Math.abs(x) < 150 && Math.abs(z) < 150) continue;
-                if (Math.random() < 0.6) {
-                    const types = [BuildingType.DataCenter, BuildingType.GPUCluster, BuildingType.ResearchLab, BuildingType.SmallModel, BuildingType.InferenceFactory, BuildingType.VLMVilla, BuildingType.AgentHub];
-                    const type = types[Math.floor(Math.random() * types.length)];
-                    const offsetX = (Math.random() - 0.5) * 40;
-                    const offsetZ = (Math.random() - 0.5) * 40;
+        // Stop at the coastline — the island only extends to WORLD.CITY_HALF,
+        // and anything past it would spawn out in the bay.
+        const range = Math.floor(WORLD.CITY_HALF / this.blockSize) * this.blockSize;
+        // Height scale per building type — these × geometry height = world units
+        // e.g. SmallModel geo = 24h, scaleY 1-4 → 24-96 world units (sensible office/tower)
+        const scaleRanges: Record<number, [number, number]> = {
+            [BuildingType.DataCenter]:       [1.0, 3.0],
+            [BuildingType.GPUCluster]:       [1.5, 4.0],
+            [BuildingType.ResearchLab]:      [1.5, 3.5],
+            [BuildingType.SmallModel]:       [1.0, 4.0],
+            [BuildingType.InferenceFactory]: [1.0, 2.5],
+            [BuildingType.VLMVilla]:         [1.5, 4.0],
+            [BuildingType.AgentHub]:         [1.5, 3.5],
+        };
+        const types = Object.keys(scaleRanges).map(Number);
+
+        for (let x = -range; x < range; x += this.blockSize) {
+            for (let z = -range; z < range; z += this.blockSize) {
+                if (Math.abs(x) < 200 && Math.abs(z) < 200) continue; // keep center clear
+                // Most blocks get a tower; the gaps are filled by the mid-rise
+                // infill layer in Renderer.buildCityInfill().
+                if (Math.random() < 0.9) {
+                    const type = types[Math.floor(Math.random() * types.length)] as BuildingType;
+                    const [minS, maxS] = scaleRanges[type];
                     const eid = addEntity(this.world);
                     addComponent(this.world, Position, eid);
-                    Position.x[eid] = x + 62.5 + offsetX;
-                    Position.z[eid] = z + 62.5 + offsetZ;
+                    // Slight random offset within block so not perfectly grid-aligned
+                    Position.x[eid] = x + 62.5 + (Math.random() - 0.5) * 20;
+                    Position.z[eid] = z + 62.5 + (Math.random() - 0.5) * 20;
                     addComponent(this.world, Renderable, eid);
                     Renderable.type[eid] = type;
                     addComponent(this.world, VisualSettings, eid);
-                    VisualSettings.scaleY[eid] = 0.5 + Math.random() * 2.5;
+                    VisualSettings.scaleY[eid] = minS + Math.random() * (maxS - minS);
                     VisualSettings.color[eid] = BuildingConfigs[type].color;
                 }
             }
@@ -176,7 +203,8 @@ export class GameEngine {
             Renderable.type[eid] = BuildingType.Landmark;
             addComponent(this.world, VisualSettings, eid);
             VisualSettings.color[eid] = l.color;
-            VisualSettings.scaleY[eid] = l.score / 40;
+            // score 70–95 → scaleY 2.8–3.8  (landmark geo 50h → 140–190 world units)
+            VisualSettings.scaleY[eid] = 2.0 + (l.score / 100) * 2.0;
         });
     }
 
@@ -204,8 +232,17 @@ export class GameEngine {
         });
 
         window.addEventListener('click', (e) => {
-            if ((e.target as HTMLElement).closest('.hud-panel')) return;
-            if ((e.target as HTMLElement).closest('#character-setup')) return;
+            const t = e.target as HTMLElement;
+            if (t.closest('.hud-panel')) return;
+            if (t.closest('#character-setup')) return;
+            if (t.closest('#main-menu')) return;
+            if (t.closest('#garage-overlay')) return;
+            if (t.closest('#phone-overlay')) return;
+            if (t.closest('#city-map-panel')) return;
+            if (t.closest('#tutorial-panel')) return;
+            // The marker ENTER button sits over the canvas; without this a
+            // click on it also fired the weapon underneath.
+            if (t.closest('#marker-enter-btn')) return;
 
             if (this.renderer.isInteriorMode) {
                 if (this.selectedFurniture) {
@@ -227,16 +264,19 @@ export class GameEngine {
                 const parcel = this.landManager.getParcelAt(px, pz);
                 if (parcel) {
                     if (!parcel.owner) {
-                        const landCost = 5000;
+                        const landCost = parcel.price;
                         if (this.landManager.purchaseParcel(parcel.id, 'Architect-01', landCost, globalResources.revenue)) {
                             globalResources.revenue -= landCost;
-                            this.ui.showNotification(`PARCEL ${parcel.id} PURCHASED`);
-                        } else { this.ui.showNotification(`INSUFFICIENT FUNDS`, true); }
+                            this.ui.playSFX('purchase');
+                            this.ui.showNotification(`PARCEL PURCHASED: $${landCost.toLocaleString()}`);
+                            if (this.marketGridVisible) this.refreshMarketGrid();
+                        } else { this.ui.showNotification(`INSUFFICIENT FUNDS ($${landCost.toLocaleString()} NEEDED)`, true); }
                     } else if (parcel.isOwnedBy('Architect-01') && parcel.canBuild()) {
                         if (globalResources.revenue >= config.cost) {
                             globalResources.revenue -= config.cost;
                             const eid = this.spawnBuilding(this.selectedBuildingToPlace, px, pz);
                             this.landManager.placeBuilding(parcel.id, eid);
+                            this.ui.playSFX('build');
                             this.ui.showNotification(`ESTABLISHED: ${config.name}`);
                         } else { this.ui.showNotification(`INSUFFICIENT FUNDS`, true); }
                     }
@@ -284,7 +324,9 @@ export class GameEngine {
             globalResources.revenue -= cost;
             EconomyNode.level[eid]++;
             EconomyNode.tokenProducer[eid] *= 1.5;
-            if(VisualSettings.scaleY[eid]) VisualSettings.scaleY[eid] *= 1.2;
+            EconomyNode.maintenanceCost[eid] *= 1.2; // Upgrades also increase maintenance
+            if (VisualSettings.scaleY[eid]) VisualSettings.scaleY[eid] *= 1.2;
+            this.ui.playSFX('upgrade');
             this.ui.showNotification(`${config.name} UPGRADED TO LVL ${EconomyNode.level[eid]}`);
         } else { this.ui.showNotification("INSUFFICIENT FUNDS", true); }
     }
@@ -315,8 +357,43 @@ export class GameEngine {
         Position.x[eid] = x; Position.y[eid] = 0; Position.z[eid] = z;
         addComponent(this.world, Renderable, eid);
         Renderable.type[eid] = type;
+
+        addComponent(this.world, VisualSettings, eid);
         const config = BuildingConfigs[type];
-        if (config) { addComponent(this.world, EconomyNode, eid); EconomyNode.tokenProducer[eid] = config.tokensP; EconomyNode.level[eid] = 1; }
+        VisualSettings.color[eid] = config?.color || 0x00ffff;
+        // Per-type natural height scale (× geometry height = world units)
+        const heightScales: Partial<Record<BuildingType, number>> = {
+            [BuildingType.DataCenter]:       1.5,   // flat warehouse
+            [BuildingType.GPUCluster]:       2.0,   // medium cube
+            [BuildingType.ResearchLab]:      2.5,   // capsule mid-rise
+            [BuildingType.SmallModel]:       2.0,   // modest office
+            [BuildingType.MediumModel]:      2.5,
+            [BuildingType.LLMTower]:         3.5,   // tall skyscraper
+            [BuildingType.VLMVilla]:         2.0,
+            [BuildingType.InferenceFactory]: 2.0,
+            [BuildingType.AgentHub]:         2.5,
+            [BuildingType.SingularityNexus]: 4.5,   // massive landmark
+            [BuildingType.GunStore]:         1.5,
+            [BuildingType.Landmark]:         3.0,
+        };
+        VisualSettings.scaleY[eid] = heightScales[type] ?? 2.0;
+
+        if (config) {
+            addComponent(this.world, EconomyNode, eid);
+            // Properly initialize all economy node values from config
+            EconomyNode.tokenProducer[eid] = config.tokensP;
+            EconomyNode.tokenConsumer[eid] = config.tokensC;
+            EconomyNode.computeProducer[eid] = config.compP;
+            EconomyNode.computeConsumer[eid] = config.compC;
+            EconomyNode.dataProducer[eid] = config.dataP;
+            EconomyNode.dataConsumer[eid] = config.dataC;
+            EconomyNode.researchProducer[eid] = config.resP;
+            EconomyNode.maintenanceCost[eid] = config.maintenance;
+            EconomyNode.level[eid] = 1;
+            EconomyNode.isGlitching[eid] = 0;
+            EconomyNode.hallucinationLevel[eid] = 0;
+            EconomyNode.age[eid] = 0;
+        }
         return eid;
     }
 
@@ -327,12 +404,25 @@ export class GameEngine {
         requestAnimationFrame(this.loop);
         const dt = (time - this.lastTime) / 1000;
         this.lastTime = time;
-        economySystem(this.world, dt);
-        if (this.ui.advisor) this.ui.advisor.update(time / 1000);
-        this.updateCitizenInteractions(dt);
-        this.updateMarketLabels();
-        this.ui.update(this.renderer, this.selectedEntity);
-        this.renderer.update(this.world);
+        try {
+            economySystem(this.world, dt);
+            if (this.ui.advisor) this.ui.advisor.update(time / 1000);
+            this.updateCitizenInteractions(dt);
+            this.updateMarketLabels();
+            this.ui.update(this.renderer, this.selectedEntity);
+            this.renderer.update(this.world);
+        } catch (err: any) {
+            const log = document.getElementById('debug-log');
+            if (log && !log.querySelector('.loop-err')) {
+                const div = document.createElement('div');
+                div.className = 'loop-err';
+                div.style.cssText = 'padding:10px;border:1px solid #f00;background:rgba(255,0,0,0.15);color:#fff;word-break:break-all;white-space:pre-wrap;';
+                div.innerText = `[LOOP ERROR] ${err.message}\n${err.stack || ''}`;
+                log.style.display = 'block';
+                log.appendChild(div);
+            }
+            console.error('[LOOP ERROR]', err);
+        }
     };
 
     private updateMarketLabels() {

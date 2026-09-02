@@ -61,31 +61,19 @@ export class PlayerController {
 
         const moveState = this.movement.update(dt);
         
+        const speed = new THREE.Vector2(moveState.velocity.x, moveState.velocity.z).length();
         if (moveState.isMoving) {
-            if (moveState.isSprinting) this.animation.play('run');
-            else this.animation.play('walk');
-            
-            const speed = new THREE.Vector2(moveState.velocity.x, moveState.velocity.z).length();
+            this.animation.play(moveState.isSprinting ? 'run' : 'walk');
             const time = performance.now() * (moveState.isSprinting ? 0.015 : 0.01);
             const walkCycle = Math.sin(time) * THREE.MathUtils.clamp(speed / 10, 0, 1);
-            
-            const lLeg = this.model.getObjectByName("left-leg");
-            const rLeg = this.model.getObjectByName("right-leg");
-            if(lLeg && rLeg) {
-                lLeg.rotation.x = walkCycle;
-                rLeg.rotation.x = -walkCycle;
-            }
+            this.poseLimbs(walkCycle, dt, false);
         } else {
             this.animation.play('idle');
-            const lLeg = this.model.getObjectByName("left-leg");
-            const rLeg = this.model.getObjectByName("right-leg");
-            if(lLeg && rLeg) {
-                lLeg.rotation.x = THREE.MathUtils.lerp(lLeg.rotation.x, 0, 10 * dt);
-                rLeg.rotation.x = THREE.MathUtils.lerp(rLeg.rotation.x, 0, 10 * dt);
-            }
+            this.poseLimbs(0, dt, true);
         }
 
         this.animation.update(dt);
+        this.swayCape(speed, dt);
 
         // Update rotation
         if (cameraMode === CameraMode.ThirdPerson) {
@@ -97,5 +85,40 @@ export class PlayerController {
              const d = getCameraDirection();
              this.model.rotation.y = Math.atan2(d.x, d.z);
         }
+    }
+
+    /**
+     * Swing the limb pivots built by CharacterBuilder. Arms counter-swing
+     * against the legs, which is what makes a walk read as a walk.
+     * `settle` eases everything back to the neutral pose when standing still.
+     */
+    private poseLimbs(cycle: number, dt: number, settle: boolean) {
+        const lLeg = this.model.getObjectByName('left-leg');
+        const rLeg = this.model.getObjectByName('right-leg');
+        const lArm = this.model.getObjectByName('left-arm');
+        const rArm = this.model.getObjectByName('right-arm');
+
+        if (settle) {
+            [lLeg, rLeg, lArm, rArm].forEach(part => {
+                if (part) part.rotation.x = THREE.MathUtils.lerp(part.rotation.x, 0, 10 * dt);
+            });
+            return;
+        }
+
+        if (lLeg) lLeg.rotation.x = cycle;
+        if (rLeg) rLeg.rotation.x = -cycle;
+        // Arms swing opposite their same-side leg, at a slightly shorter throw.
+        if (lArm) lArm.rotation.x = -cycle * 0.75;
+        if (rArm) rArm.rotation.x = cycle * 0.75;
+    }
+
+    /** Trail the cape backwards as speed rises, with a slow idle drift. */
+    private swayCape(speed: number, dt: number) {
+        const cape = this.model.getObjectByName('cape');
+        if (!cape) return;
+        const lift = THREE.MathUtils.clamp(speed / 22, 0, 1);
+        const target = 0.12 + lift * 1.15;
+        cape.rotation.x = THREE.MathUtils.lerp(cape.rotation.x, target, 5 * dt);
+        cape.rotation.z = Math.sin(performance.now() * 0.003) * 0.06 * (0.3 + lift);
     }
 }

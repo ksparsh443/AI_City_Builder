@@ -2,6 +2,7 @@ import { globalResources } from '../simulation/EconomySystem';
 import { BuildingType, BuildingConfigs } from '../buildings/BuildingTypes';
 import { EconomyNode, Renderable } from '../entities/Components';
 import { LLMAdvisor } from '../simulation/LLMAdvisor';
+import { PhoneUI } from './PhoneUI';
 
 export class UIOverlay {
     private domElements: Record<string, HTMLElement | null> = {};
@@ -9,21 +10,32 @@ export class UIOverlay {
     private notificationBox: HTMLElement | null;
     public advisor: LLMAdvisor;
     public onBuildingSelected?: (type: BuildingType) => void;
-    public onStartSimulation?: (charName: string, charColor: number, accessory: number) => void;
+    public onStartSimulation?: (charName: string, charColor: number, accessory: number, suitIndex: number) => void;
     public audioEnabled: boolean = false;
     public musicEnabled: boolean = false;
     private audioCtx: AudioContext | null = null;
     private musicNodes: any[] = [];
 
     private missions = [
-        { id: 0, desc: "PURCHASE LAND (CLICK ANY EMPTY PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels('Architect-01').length > 0 },
-        { id: 1, desc: "ESTABLISH NODE (SELECT BUILDING & CLICK PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels('Architect-01').some((p: any) => p.buildingEid !== null) },
-        { id: 2, desc: "COLLECT REVENUE (WAIT FOR $1,200)", check: () => globalResources.revenue > 1200 },
-        { id: 3, desc: "ENTER PENTHOUSE (WALK TO TOWER & PRESS [E])", check: () => (window as any).__RENDERER__?.isInteriorMode },
-        { id: 4, desc: "EXPLORE THE GRID (TAKE A FLIGHT OR DRIVE)", check: () => false }
+        { id: 0, desc: "PURCHASE LAND (WALK NEAR PLOT, PRESS [E] OR CLICK)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels('Architect-01').length > 0 },
+        { id: 1, desc: "ESTABLISH NODE (SELECT BUILDING TYPE BELOW, CLICK PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels('Architect-01').some((p: any) => p.buildingEid !== null) },
+        { id: 2, desc: "GROW WEALTH TO $50,000 (BUILD MORE NODES)", check: () => globalResources.revenue >= 50000 },
+        { id: 3, desc: "ENTER A BUILDING (STAND IN A YELLOW MARKER, PRESS [H])", check: () => (window as any).__RENDERER__?.isInteriorMode },
+        { id: 4, desc: "EXPLORE THE NEURAL GRID (PRESS [J] JETPACK, [F] VEHICLE)", check: () => (window as any).__RENDERER__?.jetpackActive || (window as any).__RENDERER__?.ridingCarId >= 0 }
     ];
     private currentMissionIdx = 0;
     private playerName = 'Architect-01';
+    private tutorialStep = 0;
+    private phone: PhoneUI | null = null;
+
+    private readonly tutorialSteps = [
+        { title: "WELCOME", text: "You're the Architect of an AI city. Goal: build money-making AI models, earn cash, then grow into mega-towers. Let's set up your first node." },
+        { title: "STEP 1 — MOVE", text: "WASD = walk  ·  Mouse / right-click drag = look  ·  Space = jump  ·  V = change camera. Click the screen to capture the mouse." },
+        { title: "STEP 2 — BUY LAND", text: "Turn on MARKET GRID (bottom-left). Green plots are for sale. Walk onto one and press E (or click) to buy it." },
+        { title: "STEP 3 — BUILD INCOME", text: "Pick EDGE AI OFFICE from the bottom bar (cheap, makes money) and click your plot. It earns cash every second — watch City Funds rise." },
+        { title: "STEP 4 — GROW", text: "Add a DATA CENTER + GPU GRID to feed bigger models, then unlock the CORE TOWER. Press C anytime for the full controls list." },
+        { title: "STEP 5 — EXPLORE", text: "Yellow markers are doors — stand in one and press H (or click ENTER). Your house and garage are marked. F = car  ·  J = jetpack  ·  M = city map  ·  P = phone  ·  1-5 = weapons." }
+    ];
 
     constructor(renderer?: any) {
         this.domElements = {
@@ -41,16 +53,18 @@ export class UIOverlay {
         
         // Initialize missions with dynamic player name
         this.missions = [
-            { id: 0, desc: "PURCHASE LAND (CLICK ANY EMPTY PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels(this.playerName).length > 0 },
-            { id: 1, desc: "ESTABLISH NODE (SELECT BUILDING & CLICK PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels(this.playerName).some((p: any) => p.buildingEid !== null) },
-            { id: 2, desc: "COLLECT REVENUE (WAIT FOR $1,200)", check: () => globalResources.revenue > 1200 },
-            { id: 3, desc: "ENTER PENTHOUSE (WALK TO TOWER & PRESS [E])", check: () => (window as any).__RENDERER__?.isInteriorMode },
-            { id: 4, desc: "EXPLORE THE GRID (TAKE A FLIGHT OR DRIVE)", check: () => false }
+            { id: 0, desc: "PURCHASE LAND (WALK NEAR PLOT, PRESS [E] OR CLICK)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels(this.playerName).length > 0 },
+            { id: 1, desc: "ESTABLISH NODE (SELECT BUILDING TYPE BELOW, CLICK PLOT)", check: () => (window as any).__GAME_ENGINE__?.landManager.getOwnedParcels(this.playerName).some((p: any) => p.buildingEid !== null) },
+            { id: 2, desc: "GROW WEALTH TO $50,000 (BUILD MORE NODES)", check: () => globalResources.revenue >= 50000 },
+            { id: 3, desc: "ENTER A BUILDING (STAND IN A YELLOW MARKER, PRESS [H])", check: () => (window as any).__RENDERER__?.isInteriorMode },
+            { id: 4, desc: "EXPLORE THE NEURAL GRID (PRESS [J] JETPACK, [F] VEHICLE)", check: () => (window as any).__RENDERER__?.jetpackActive || (window as any).__RENDERER__?.ridingCarId >= 0 }
         ];
 
         this.setupBuildMenu();
         this.setupCharacterCreation();
+        this.phone = new PhoneUI();
         (window as any).__GAME_UI__ = this;
+        (window as any).__PHONE__ = this.phone;
         this.advisor = new LLMAdvisor();
     }
 
@@ -63,42 +77,314 @@ export class UIOverlay {
 
     public stopTalking() { if ('speechSynthesis' in window) window.speechSynthesis.cancel(); }
 
+    // ===== SOUND EFFECTS SYSTEM =====
+    private getAudioCtx(): AudioContext | null {
+        if (!this.audioCtx) {
+            try { this.audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)(); } catch(e) { return null; }
+        }
+        if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
+        return this.audioCtx;
+    }
+
+    public playSFX(type: 'purchase' | 'build' | 'error' | 'success' | 'shot' | 'explosion' | 'surge' | 'upgrade') {
+        const ctx = this.getAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = 0.25;
+        masterGain.connect(ctx.destination);
+
+        switch (type) {
+            case 'purchase': {
+                // Rising two-note chime
+                [523, 784].forEach((freq, i) => {
+                    const o = ctx.createOscillator(); const g = ctx.createGain();
+                    o.type = 'sine'; o.frequency.value = freq;
+                    g.gain.setValueAtTime(0, now + i*0.12); g.gain.linearRampToValueAtTime(0.4, now + i*0.12 + 0.02);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + i*0.12 + 0.3);
+                    o.connect(g); g.connect(masterGain); o.start(now + i*0.12); o.stop(now + i*0.12 + 0.35);
+                });
+                break;
+            }
+            case 'build': {
+                // Sci-fi construction blip
+                const o = ctx.createOscillator(); const g = ctx.createGain();
+                o.type = 'sawtooth';
+                o.frequency.setValueAtTime(200, now); o.frequency.exponentialRampToValueAtTime(800, now + 0.15);
+                g.gain.setValueAtTime(0.3, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+                o.connect(g); g.connect(masterGain); o.start(now); o.stop(now + 0.3);
+                break;
+            }
+            case 'error': {
+                // Low buzzing error
+                const o = ctx.createOscillator(); const g = ctx.createGain();
+                o.type = 'square'; o.frequency.value = 80;
+                g.gain.setValueAtTime(0.2, now); g.gain.setValueAtTime(0.2, now + 0.1);
+                g.gain.linearRampToValueAtTime(0, now + 0.3);
+                o.connect(g); g.connect(masterGain); o.start(now); o.stop(now + 0.35);
+                break;
+            }
+            case 'success': {
+                // Ascending three-note fanfare
+                [523, 659, 784, 1047].forEach((freq, i) => {
+                    const o = ctx.createOscillator(); const g = ctx.createGain();
+                    o.type = 'triangle'; o.frequency.value = freq;
+                    g.gain.setValueAtTime(0, now + i*0.1); g.gain.linearRampToValueAtTime(0.3, now + i*0.1 + 0.02);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + i*0.1 + 0.4);
+                    o.connect(g); g.connect(masterGain); o.start(now + i*0.1); o.stop(now + i*0.1 + 0.45);
+                });
+                break;
+            }
+            case 'shot': {
+                // Plasma blaster - high-pitched burst
+                const o = ctx.createOscillator(); const g = ctx.createGain();
+                o.type = 'sawtooth';
+                o.frequency.setValueAtTime(1200, now); o.frequency.exponentialRampToValueAtTime(200, now + 0.1);
+                g.gain.setValueAtTime(0.4, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+                o.connect(g); g.connect(masterGain); o.start(now); o.stop(now + 0.15);
+                break;
+            }
+            case 'explosion': {
+                // Deep boom with noise character
+                const bufSize = ctx.sampleRate * 0.5;
+                const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+                const data = buf.getChannelData(0);
+                for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.1));
+                const src = ctx.createBufferSource();
+                src.buffer = buf;
+                const filter = ctx.createBiquadFilter(); filter.type = 'lowpass'; filter.frequency.value = 300;
+                const g = ctx.createGain();
+                g.gain.setValueAtTime(1.5, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.5);
+                src.connect(filter); filter.connect(g); g.connect(masterGain); src.start(now);
+                break;
+            }
+            case 'surge': {
+                // Rising power surge tone
+                const o = ctx.createOscillator(); const g = ctx.createGain();
+                o.type = 'sine';
+                o.frequency.setValueAtTime(110, now); o.frequency.exponentialRampToValueAtTime(440, now + 0.5);
+                g.gain.setValueAtTime(0.1, now); g.gain.linearRampToValueAtTime(0.4, now + 0.2);
+                g.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+                o.connect(g); g.connect(masterGain); o.start(now); o.stop(now + 0.9);
+                break;
+            }
+            case 'upgrade': {
+                // Three ascending power-up tones
+                [330, 440, 660, 880].forEach((freq, i) => {
+                    const o = ctx.createOscillator(); const g = ctx.createGain();
+                    o.type = 'square'; o.frequency.value = freq;
+                    g.gain.setValueAtTime(0, now + i*0.07); g.gain.linearRampToValueAtTime(0.2, now + i*0.07 + 0.01);
+                    g.gain.exponentialRampToValueAtTime(0.001, now + i*0.07 + 0.15);
+                    o.connect(g); g.connect(masterGain); o.start(now + i*0.07); o.stop(now + i*0.07 + 0.18);
+                });
+                break;
+            }
+        }
+    }
+
     public toggleMusic() {
         this.musicEnabled = !this.musicEnabled;
         const btn = document.getElementById('btn-music');
         if (btn) { btn.innerText = `MUSIC: ${this.musicEnabled ? 'ON' : 'OFF'}`; btn.style.background = this.musicEnabled ? '#27ae60' : '#8e44ad'; }
         if (this.musicEnabled) {
-            if (!this.audioCtx) this.audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-            this.audioCtx.resume();
+            const ctx = this.getAudioCtx();
+            if (!ctx) return;
             this.startCinematicMusic();
         } else {
-            this.musicNodes.forEach(n => { try { n.stop(); } catch(e) {} });
+            this.musicNodes.forEach(n => {
+                if (typeof n === 'number') clearTimeout(n);
+                else { try { (n as any).stop(); } catch(e) {} }
+            });
             this.musicNodes = [];
         }
     }
 
     private startCinematicMusic() {
         if (!this.audioCtx) return;
-        const playPerc = () => {
-            if(!this.musicEnabled || !this.audioCtx) return;
-            const osc = this.audioCtx.createOscillator();
-            const gain = this.audioCtx.createGain();
-            osc.type = 'triangle';
-            osc.frequency.setValueAtTime(60 + Math.random()*10, this.audioCtx.currentTime);
-            osc.frequency.exponentialRampToValueAtTime(0.01, this.audioCtx.currentTime + 0.1);
-            gain.gain.setValueAtTime(0.1, this.audioCtx.currentTime);
-            gain.gain.exponentialRampToValueAtTime(0.001, this.audioCtx.currentTime + 0.1);
-            osc.connect(gain); gain.connect(this.audioCtx.destination);
-            osc.start(); osc.stop(this.audioCtx.currentTime + 0.1);
-            this.musicNodes.push(osc);
-            setTimeout(playPerc, 1000 + Math.random()*2000);
+        const ctx = this.audioCtx;
+        // Scale: Am pentatonic - A, C, D, E, G (cyberpunk/atmospheric)
+        const scale = [55, 65.41, 73.42, 82.41, 98.00]; // A1, C2, D2, E2, G2
+        const scaleHigh = scale.map(f => f * 4); // A3 range
+
+        const masterGain = ctx.createGain();
+        masterGain.gain.value = 0.15;
+        masterGain.connect(ctx.destination);
+        this.musicNodes.push(masterGain);
+
+        // Reverb convolver (simple feedback delay for depth)
+        const delay = ctx.createDelay(1.0);
+        delay.delayTime.value = 0.375;
+        const feedback = ctx.createGain();
+        feedback.gain.value = 0.35;
+        delay.connect(feedback);
+        feedback.connect(delay);
+        delay.connect(masterGain);
+
+        // --- BASS DRONE ---
+        const bass = ctx.createOscillator();
+        const bassGain = ctx.createGain();
+        bass.type = 'sine';
+        bass.frequency.value = 55; // A1
+        bassGain.gain.value = 0.4;
+        bass.connect(bassGain);
+        bassGain.connect(masterGain);
+        bass.start();
+        this.musicNodes.push(bass);
+
+        // Bass LFO wobble
+        const bassLFO = ctx.createOscillator();
+        const bassLFOGain = ctx.createGain();
+        bassLFO.frequency.value = 0.1;
+        bassLFOGain.gain.value = 3;
+        bassLFO.connect(bassLFOGain);
+        bassLFOGain.connect(bass.frequency);
+        bassLFO.start();
+        this.musicNodes.push(bassLFO);
+
+        // --- ATMOSPHERIC PAD ---
+        const padFreqs = [220, 261.63, 329.63]; // A3, C4, E4 (Am chord)
+        padFreqs.forEach((freq, i) => {
+            const pad = ctx.createOscillator();
+            const padGain = ctx.createGain();
+            pad.type = 'triangle';
+            pad.frequency.value = freq;
+            padGain.gain.value = 0.06;
+            // Slight detuning for chorus effect
+            pad.detune.value = (i - 1) * 7;
+            pad.connect(padGain);
+            padGain.connect(delay);
+            padGain.connect(masterGain);
+            pad.start();
+            this.musicNodes.push(pad);
+        });
+
+        // --- ARPEGGIO ---
+        let arpIdx = 0;
+        const playArp = () => {
+            if (!this.musicEnabled || !this.audioCtx) return;
+            const ctx2 = this.audioCtx;
+            const now = ctx2.currentTime;
+            const freq = scaleHigh[arpIdx % scaleHigh.length];
+            const o = ctx2.createOscillator();
+            const g = ctx2.createGain();
+            o.type = 'square';
+            o.frequency.value = freq;
+            o.detune.value = -12; // 1 octave down from scaleHigh
+            g.gain.setValueAtTime(0, now);
+            g.gain.linearRampToValueAtTime(0.08, now + 0.01);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+            o.connect(g);
+            g.connect(delay);
+            g.connect(masterGain);
+            o.start(now);
+            o.stop(now + 0.2);
+            arpIdx++;
+            const timeout = setTimeout(playArp, [200, 200, 200, 400][arpIdx % 4]);
+            this.musicNodes.push(timeout as any);
         };
-        playPerc();
-        const pad = this.audioCtx.createOscillator();
-        const padGain = this.audioCtx.createGain();
-        pad.type = 'sine'; pad.frequency.value = 110; 
-        padGain.gain.value = 0.05; pad.connect(padGain); padGain.connect(this.audioCtx.destination);
-        pad.start(); this.musicNodes.push(pad);
+        const arpStart = setTimeout(playArp, 1000);
+        this.musicNodes.push(arpStart as any);
+
+        // --- KICK DRUM (subtle) ---
+        const playKick = () => {
+            if (!this.musicEnabled || !this.audioCtx) return;
+            const ctx2 = this.audioCtx;
+            const now = ctx2.currentTime;
+            const o = ctx2.createOscillator();
+            const g = ctx2.createGain();
+            o.type = 'sine';
+            o.frequency.setValueAtTime(120, now);
+            o.frequency.exponentialRampToValueAtTime(0.01, now + 0.1);
+            g.gain.setValueAtTime(0.5, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.15);
+            o.connect(g);
+            g.connect(masterGain);
+            o.start(now);
+            o.stop(now + 0.2);
+            const timeout = setTimeout(playKick, 500);
+            this.musicNodes.push(timeout as any);
+        };
+        const kickStart = setTimeout(playKick, 500);
+        this.musicNodes.push(kickStart as any);
+
+        // --- HI-HAT (subtle) ---
+        const playHat = () => {
+            if (!this.musicEnabled || !this.audioCtx) return;
+            const ctx2 = this.audioCtx;
+            const now = ctx2.currentTime;
+            const bufSize = Math.floor(ctx2.sampleRate * 0.05);
+            const buf = ctx2.createBuffer(1, bufSize, ctx2.sampleRate);
+            const d = buf.getChannelData(0);
+            for (let i = 0; i < bufSize; i++) d[i] = Math.random() * 2 - 1;
+            const src = ctx2.createBufferSource();
+            src.buffer = buf;
+            const filter = ctx2.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 8000;
+            const g = ctx2.createGain();
+            g.gain.setValueAtTime(0.04, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+            src.connect(filter);
+            filter.connect(g);
+            g.connect(masterGain);
+            src.start(now);
+            const timeout = setTimeout(playHat, 250);
+            this.musicNodes.push(timeout as any);
+        };
+        const hatStart = setTimeout(playHat, 250);
+        this.musicNodes.push(hatStart as any);
+    }
+
+    private updateTutorialDOM() {
+        const step = this.tutorialSteps[this.tutorialStep];
+        const stepEl = document.getElementById('tutorial-step');
+        const textEl = document.getElementById('tutorial-text');
+        if (stepEl) stepEl.innerText = `${step.title} — ${this.tutorialStep + 1}/${this.tutorialSteps.length}`;
+        if (textEl) textEl.innerText = step.text;
+    }
+
+    public nextTutorialStep() {
+        const panel = document.getElementById('tutorial-panel');
+        if (!panel) return;
+        if (this.tutorialStep < this.tutorialSteps.length - 1) {
+            this.tutorialStep++;
+            this.updateTutorialDOM();
+        } else {
+            panel.style.display = 'none';
+            this.logFeed('TUTORIAL COMPLETE — BUILD YOUR EMPIRE');
+        }
+    }
+
+    public showTutorial() {
+        const panel = document.getElementById('tutorial-panel');
+        if (!panel) return;
+        this.tutorialStep = 0;
+        this.updateTutorialDOM();
+        panel.style.display = 'block';
+    }
+
+    public buyUpgrade(type: string) {
+        const prices: Record<string, { cost: number; label: string }> = {
+            research:   { cost: 5000, label: 'RESEARCH BOOST (+500 research)' },
+            compute:    { cost: 3000, label: 'COMPUTE BOOST (+200 compute)' },
+            repair:     { cost: 2000, label: 'CITY REPAIR (clear all glitches)' },
+            efficiency: { cost: 8000, label: 'EFFICIENCY CORE (+15% city efficiency)' },
+            antiglitch: { cost: 3000, label: 'ANTI-GLITCH MODULE (clear all glitches)' },
+        };
+        const item = prices[type];
+        if (!item) return;
+        if (globalResources.revenue < item.cost) {
+            this.showNotification(`INSUFFICIENT FUNDS — NEED $${item.cost.toLocaleString()}`, true);
+            return;
+        }
+        globalResources.revenue -= item.cost;
+        if (type === 'research') globalResources.research += 500;
+        else if (type === 'compute') globalResources.compute += 200;
+        else if (type === 'repair' || type === 'antiglitch') globalResources.glitchCount = 0;
+        else if (type === 'efficiency') globalResources.cityEfficiency = Math.min(2.0, globalResources.cityEfficiency + 0.15);
+        this.playSFX('upgrade');
+        this.showNotification(`PURCHASED: ${item.label}`);
+        this.phone?.refresh();
     }
 
     public setWeapon(name: string) {
@@ -111,18 +397,24 @@ export class UIOverlay {
         const deployBtn = document.getElementById('btn-deploy');
         const colorBtns = document.querySelectorAll('.color-btn');
         let selectedColor = 0x3498db;
+
         colorBtns.forEach(btn => btn.addEventListener('click', (e) => {
             colorBtns.forEach(b => b.classList.remove('selected'));
-            const target = e.currentTarget as HTMLElement; target.classList.add('selected');
-            selectedColor = parseInt(target.getAttribute('data-color') || '0x3498db', 16);
+            const target = e.currentTarget as HTMLElement;
+            target.classList.add('selected');
+            selectedColor = parseInt(target.getAttribute('data-color') || '3498db', 16);
         }));
+
         if (deployBtn) deployBtn.addEventListener('click', () => {
             const nameInput = document.getElementById('char-name') as HTMLInputElement;
-            this.playerName = nameInput.value || 'Architect-01';
+            this.playerName = nameInput?.value?.trim() || 'Architect-01';
             const accessorySelect = document.getElementById('char-accessory') as HTMLSelectElement;
             const accessoryVal = accessorySelect ? parseInt(accessorySelect.value, 10) : 0;
-            if (modal) { modal.style.opacity = '0'; setTimeout(() => modal.style.display = 'none', 500); }
-            if (this.onStartSimulation) this.onStartSimulation(this.playerName, selectedColor, accessoryVal);
+            const suitSelect = document.getElementById('char-suit') as HTMLSelectElement;
+            const suitVal = suitSelect ? parseInt(suitSelect.value, 10) : 0;
+            if (modal) { modal.style.opacity = '0'; setTimeout(() => { modal.style.display = 'none'; modal.style.opacity = '1'; }, 500); }
+            if (this.onStartSimulation) this.onStartSimulation(this.playerName, selectedColor, accessoryVal, suitVal);
+            setTimeout(() => this.showTutorial(), 1500);
         });
     }
 
@@ -157,6 +449,7 @@ export class UIOverlay {
         if (this.currentMissionIdx < this.missions.length - 1) {
             if (this.missions[this.currentMissionIdx].check()) {
                 this.currentMissionIdx++;
+                this.playSFX('success');
                 this.showNotification("OBJECTIVE COMPLETE");
                 this.logFeed(`<span style="color: #f1c40f;">NEW MISSION:</span> ${this.missions[this.currentMissionIdx].desc}`);
             }
@@ -197,13 +490,18 @@ export class UIOverlay {
             if (bottomBar) bottomBar.style.display = 'flex';
             if (interiorBar) interiorBar.style.display = 'none';
             
-            const promptEl = document.getElementById('interaction-prompt');
+            // Live only while the player is standing in a yellow marker. This
+            // used to read the parcel-purchase prompt, so the button was dim
+            // even when H would have worked.
+            const marker = renderer.markers?.active ?? null;
             if (enterBuildingBtn) {
-                if (promptEl && promptEl.style.display === 'block' && promptEl.innerText.includes("ENTER")) {
-                    enterBuildingBtn.innerText = "ENTER BUILDING";
+                if (marker) {
+                    enterBuildingBtn.innerText = marker.action === 'garage'
+                        ? 'OPEN GARAGE' : `ENTER ${marker.label}`;
                     enterBuildingBtn.style.opacity = '1';
                     enterBuildingBtn.style.pointerEvents = 'auto';
                 } else {
+                    enterBuildingBtn.innerText = 'ENTER BUILDING [H]';
                     enterBuildingBtn.style.opacity = '0.3';
                     enterBuildingBtn.style.pointerEvents = 'none';
                 }
@@ -250,8 +548,13 @@ export class UIOverlay {
 
     public showNotification(msg: string, isError: boolean = false) {
         if (!this.notificationBox) return;
-        const notif = document.createElement('div'); notif.className = 'notif'; if (isError) notif.style.background = '#C0392B';
-        notif.innerText = `>> ${msg.toUpperCase()}`; this.notificationBox.appendChild(notif);
+        const notif = document.createElement('div');
+        notif.className = 'notif';
+        if (isError) notif.style.background = '#C0392B';
+        notif.innerText = `>> ${msg.toUpperCase()}`;
+        this.notificationBox.appendChild(notif);
         setTimeout(() => { notif.style.opacity = '0'; notif.style.transition = 'opacity 0.5s'; setTimeout(() => notif.remove(), 500); }, 3000);
+        // Sound feedback
+        if (isError) this.playSFX('error'); else this.playSFX('purchase');
     }
 }

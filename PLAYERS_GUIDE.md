@@ -1,79 +1,209 @@
-# AI Metropolis: Tactical Commander's Guide
+## Player Movement Realism Upgrade
 
-Welcome, Architect. You have been authorized to establish a node in the global AI neural network. Your mission is to build, balance, and scale a self-sustaining AI ecosystem that dominates the global token market.
+Replace the current static or vehicle-style player control (where the player appears to sit in a plane or does not move naturally) with a proper grounded character controller.
 
----
+The player must feel like a real person walking in the world similar to sandbox exploration games.
 
-## 🎮 Essential Controls
+Requirements:
 
-Master the simulation interface to navigate your district effectively:
+* Player walks on terrain using realistic movement
+* Proper gravity and grounded detection
+* Jump system
+* Collision with terrain, buildings, and objects
+* Smooth acceleration and deceleration
+* Camera-relative movement
 
-| Action | Control |
-| :--- | :--- |
-| **Move Camera** | `W` `A` `S` `D` |
-| **Elevate Up / Down** | `E` / `Q` |
-| **Toggle FPS Mode** | `V` (Locks cursor, immersive walk) |
-| **Establish Node** | **Left Click** (With building selected) |
-| **Inspect Node** | **Left Click** (On existing building) |
-| **Pan City** | **Right Click + Drag** |
-| **Zoom In/Out** | **Mouse Wheel** |
-| **Cancel Selection** | **Right Click** |
+Controls:
 
----
+* W A S D → movement
+* Space → jump
+* Shift → sprint
+* Mouse movement → camera look
+* V → toggle first person / third person
 
-## 💰 The Economic Engine (How to Grow Funds)
+Movement must feel smooth and responsive like Minecraft or modern open world games.
 
-Your city doesn't just "make money"—it operates a high-frequency **AI Token Market**.
+Implement:
 
-### The Profit Formula:
-`Net Profit = (Total Tokens × Market Price × Efficiency × Surge) - Maintenance`
+* capsule collider for player
+* grounded check
+* slope handling
+* step climbing
+* movement smoothing
 
-### 1. Token Supply & Demand
-*   **Producers**: Commercial Offices and Skyscrapers generate "Inference Tokens."
-*   **Consumers**: Industrial GPU Zones and Data Warehouses consume tokens for automation.
-*   **Price Discovery**: If demand is higher than supply, the **Token Price** rises (up to $0.50). If you flood the market with too many buildings, the price crashes ($0.01).
+Libraries already allowed:
 
-### 2. Operational Efficiency
-Your "Network Health" is everything. If your **Compute (GPUs)** or **Data Pool** goes into the red, your efficiency drops. A city at 20% efficiency earns **80% less money** while still paying 100% of the bills.
+three
+three-stdlib
+@dimforge/rapier3d
 
-### 3. Market Surges
-Keep an eye on the **Market Status**. When a **[SURGE ACTIVE]** event triggers (every ~60s), all revenue is **multiplied by 2.5x**. Prepare your infrastructure before these spikes hit!
+Player Architecture
 
----
+Create a proper character system.
 
-## 🏗️ Infrastructure Blueprint
+Suggested structure:
 
-| Building | Role | Strategy |
-| :--- | :--- | :--- |
-| **Data Warehouse** | Data Producer | Cheap to run. Essential for training accuracy. |
-| **Industrial GPU Zone** | Compute Producer | Expensive maintenance. Required to keep efficiency high. |
-| **University** | Research Producer | Generates Research Points. Unlocks Tier 2 tech. |
-| **Commercial Office** | Token Producer | Your early-game cash cow. Low footprint. |
-| **Skyscraper** | Apex Producer | **LOCKED (1,000 Research)**. Massive revenue and supply. |
+/characters
+/player
+playerController.js
+playerMovement.js
+playerAnimation.js
 
----
-
-## 🚀 Advanced Strategies for Pro-Architects
-
-*   **The 2:1:1 Ratio**: A safe start is 2 Commercial Offices for every 1 GPU Grid and 1 Data Warehouse.
-*   **Global API Demand**: As you generate **Research Points**, the rest of the world begins using your AI. This provides permanent "external demand" that keeps your token prices high even if you overbuild.
-*   **Node Evolution**: Click an existing building to **UPGRADE** it. This increases its output and efficiency without taking up extra space on the grid.
-*   **Depreciation**: Watch the **Operational Age** of your buildings. Older buildings have higher maintenance costs. Eventually, you may need to demolish and replace legacy nodes.
-*   **Neural Tracing**: Follow the glowing laser packets! The color tells you the data type:
-    *   🔵 **Cyan**: Raw Data
-    *   🟠 **Orange**: Raw Compute
-    *   🟢 **Green**: Academic Capital
-    *   💗 **Pink**: Advanced Inference
+The player must integrate with the existing physics world and scene update loop.
 
 ---
 
-## 🛠️ Technical Setup
+## Camera System Upgrade
 
-If you are establishing this city for the first time:
+Improve the camera system so exploration feels natural.
 
-1.  **Install Engine**: `npm install`
-2.  **Initialize Kernel**: `npm run dev`
-3.  **Command View**: Open `http://localhost:3000` in a high-end browser.
+Features:
+
+* third person follow camera
+* optional first person view
+* smooth camera lag
+* collision avoidance (camera cannot pass through buildings)
+* zoom in and zoom out with mouse wheel
+* dynamic distance from player
+
+Camera behavior:
+
+* follow player position
+* smooth interpolation
+* rotate around player with mouse
 
 ---
-*Authorized for use by AI Architects level 4 and above. Unauthorized distribution of city neural patterns is a violation of Sector 7 protocol.*
+
+## Land Ownership System
+
+Introduce a land management mechanic.
+
+The world should be divided into grid-based parcels.
+
+Each parcel contains:
+
+* land ID
+* ownership state
+* building capacity
+* placed structures
+
+Player can:
+
+* purchase land
+* claim ownership
+* build only on owned parcels
+
+Unowned land cannot be modified.
+
+Land purchase should deduct currency from the player's funds.
+
+---
+
+## Building Placement System
+
+Allow the player to construct buildings directly in the world.
+
+Features:
+
+* select building type from UI
+* preview building before placement
+* ghost placement model
+* snap buildings to grid
+* confirm placement with click
+* prevent overlap with other structures
+
+Buildings must integrate with the existing AI economy simulation.
+
+Supported structures:
+
+* Data Warehouse
+* GPU Compute Zone
+* University
+* Commercial Office
+* Skyscraper
+
+---
+
+## Building Scaling and Upgrades
+
+Allow buildings to evolve and scale.
+
+Examples:
+
+Commercial Office → Corporate Tower
+GPU Zone → AI Compute Cluster
+Data Warehouse → Hyper Data Center
+
+Scaling should increase:
+
+* token generation
+* compute output
+* maintenance cost
+* research production
+
+Upgrades should not require new land space.
+
+---
+
+## NPC City Life
+
+Add ambient NPC citizens to make the city feel alive.
+
+NPC behaviors:
+
+* walking along sidewalks
+* idle near buildings
+* small random movement patterns
+* avoid collisions with player
+
+NPCs should use lightweight AI to maintain performance.
+
+Use an NPC manager system to spawn and control them.
+
+---
+
+## Gameplay Loop
+
+The game should follow a simple loop:
+
+1 Player explores the world
+2 Player purchases land
+3 Player constructs AI infrastructure
+4 Buildings generate tokens and resources
+5 The AI economy simulation updates income
+6 Player reinvests profits to expand the city
+
+The player should feel like an **architect walking inside their own AI metropolis**.
+
+---
+
+## Performance Requirements
+
+Maintain stable 60 FPS.
+
+Use:
+
+* InstancedMesh for repeated buildings
+* frustum culling
+* LOD models
+* optimized physics calculations
+* NPC updates only when near player
+
+---
+
+## Final Goal
+
+The player should feel physically present in the world.
+
+They must be able to:
+
+* walk naturally in the city
+* zoom camera smoothly
+* interact with NPCs
+* buy land
+* build structures
+* scale infrastructure
+* grow a functioning AI metropolis economy
+
+Do not overwrite existing systems.
+All new mechanics must extend the current architecture cleanly.

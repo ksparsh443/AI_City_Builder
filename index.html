@@ -4,34 +4,55 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI City Builder | Production Node</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
     <style>
         :root {
-            --primary: #2C3E50;
-            --secondary: #34495E;
-            --accent: #3498DB;
-            --text: #ECF0F1;
-            --hud-bg: rgba(44, 62, 80, 0.85);
-            --border: 1px solid rgba(255, 255, 255, 0.2);
-            --shadow: 0 4px 6px rgba(0,0,0,0.3);
+            --primary: #0a0a0c;
+            --secondary: #1a1a1f;
+            --accent: #00ffff;
+            --text: #ffffff;
+            --hud-bg: rgba(0, 0, 0, 0.8);
+            --border: 2px solid #00ffff;
+            --shadow: 0 0 10px rgba(0,255,255,0.3);
         }
 
         body, html {
             margin: 0; padding: 0; overflow: hidden;
             background-color: #050510;
             color: var(--text);
-            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-            cursor: default !important;
+            font-family: 'Silkscreen', monospace;
+            cursor: none !important;
+            image-rendering: pixelated;
         }
 
-        #game-canvas { 
-            display: block; 
-            width: 100vw; 
+        #game-canvas {
+            display: block;
+            width: 100vw;
             height: 100vh;
             z-index: 10;
             position: absolute;
             top: 0;
             left: 0;
-            cursor: crosshair;
+            cursor: none;
+        }
+
+        /* Custom game cursor */
+        #game-cursor {
+            position: fixed; pointer-events: none; z-index: 99998;
+            width: 24px; height: 24px;
+            transform: translate(-50%, -50%);
+        }
+        #game-cursor::before, #game-cursor::after {
+            content: ''; position: absolute; background: #00ffff;
+            box-shadow: 0 0 6px #00ffff;
+        }
+        #game-cursor::before { width: 2px; height: 24px; left: 11px; top: 0; }
+        #game-cursor::after  { width: 24px; height: 2px; left: 0; top: 11px; }
+        #game-cursor .dot {
+            position: absolute; width: 4px; height: 4px; background: #fff;
+            border-radius: 50%; left: 10px; top: 10px;
         }
 
         /* HUD ELEMENTS */
@@ -86,13 +107,52 @@
 
         /* MINIMAP (GTA RADAR STYLE) */
         #minimap-container {
-            position: absolute; left: 20px; bottom: 20px; width: 220px; height: 160px;
-            border: 4px solid rgba(0, 0, 0, 0.8); border-radius: 10px; overflow: hidden;
-            box-shadow: 0 0 20px rgba(0,0,0,0.5);
-            background: rgba(0, 0, 0, 0.5);
+            position: absolute; left: 20px; bottom: 20px; width: 200px; height: 200px;
+            border-radius: 50%; overflow: hidden;
+            box-shadow: 0 0 24px rgba(0,255,128,0.35), 0 0 6px rgba(0,0,0,0.9);
+            background: #050a08;
             pointer-events: none;
             z-index: 1000;
         }
+        /* BUILDING INFO CARD */
+        #building-info-card {
+            position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%);
+            background: rgba(0,0,0,0.88); border: 1.5px solid #00ffaa;
+            border-radius: 8px; padding: 10px 18px; pointer-events: none;
+            display: none; z-index: 2000; text-align: center;
+            box-shadow: 0 0 16px rgba(0,255,170,0.3);
+        }
+        #bic-name { font-size: 14px; font-weight: bold; color: #00ffaa; letter-spacing: 2px; }
+        #bic-type { font-size: 10px; color: #aaa; margin: 3px 0; }
+        #bic-action { font-size: 12px; color: #fff; margin-top: 5px; }
+        /* MARKER ENTER BUTTON — appears only while standing in a marker */
+        #marker-enter-btn {
+            position: absolute; left: 50%; bottom: 170px; transform: translateX(-50%);
+            display: none; z-index: 2001; cursor: pointer;
+            padding: 12px 28px; border-radius: 8px;
+            font-family: inherit; font-size: 14px; font-weight: bold; letter-spacing: 2px;
+            color: #201800; background: linear-gradient(180deg, #ffe066, #f2b705);
+            border: 2px solid #fff3b0;
+            box-shadow: 0 0 22px rgba(255,212,0,0.55), 0 4px 0 rgba(0,0,0,0.35);
+            animation: markerPulse 1.4s ease-in-out infinite;
+        }
+        #marker-enter-btn:hover { filter: brightness(1.12); }
+        #marker-enter-btn:active { transform: translateX(-50%) translateY(2px); box-shadow: 0 0 22px rgba(255,212,0,0.55); }
+        @keyframes markerPulse {
+            0%, 100% { box-shadow: 0 0 18px rgba(255,212,0,0.45), 0 4px 0 rgba(0,0,0,0.35); }
+            50%      { box-shadow: 0 0 34px rgba(255,212,0,0.85), 0 4px 0 rgba(0,0,0,0.35); }
+        }
+        /* CITY MAP */
+        #city-map-panel {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%,-50%);
+            width: 680px; height: 680px;
+            background: rgba(0,0,0,0.96); border: 2px solid #00ffaa;
+            border-radius: 12px; z-index: 6000; display: none;
+            flex-direction: column; align-items: center; padding: 16px;
+            box-shadow: 0 0 40px rgba(0,255,170,0.2);
+        }
+        #city-map-panel canvas { border-radius: 6px; }
+        .map-legend-dot { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 
         #radar-overlay {
             position: absolute; top: 0; left: 0; width: 100%; height: 100%;
@@ -138,39 +198,124 @@
             pointer-events: none; border-radius: 6px; display: none; box-shadow: var(--shadow);
         }
 
+        /* MAIN MENU */
+        #main-menu {
+            position: fixed; top:0; left:0; width:100%; height:100%;
+            background: linear-gradient(135deg, rgba(0,5,15,0.97) 0%, rgba(0,10,25,0.97) 100%);
+            z-index: 3000; display: flex; flex-direction: column;
+            justify-content: center; align-items: center;
+            backdrop-filter: blur(4px);
+        }
+        .menu-title {
+            font-size: clamp(28px,5vw,56px); font-weight:700; letter-spacing:8px;
+            color: #00ffff; text-shadow: 0 0 30px rgba(0,255,255,0.8), 0 0 60px rgba(0,255,255,0.4);
+            margin-bottom:8px; animation: titlePulse 3s ease-in-out infinite;
+        }
+        @keyframes titlePulse { 0%,100%{text-shadow:0 0 30px rgba(0,255,255,0.8),0 0 60px rgba(0,255,255,0.4)} 50%{text-shadow:0 0 50px rgba(0,255,255,1),0 0 100px rgba(0,255,255,0.6)} }
+        .menu-subtitle { font-size:13px; color:rgba(0,255,255,0.5); letter-spacing:5px; margin-bottom:50px; }
+        .menu-btn {
+            display:block; width:280px; padding:16px; margin:10px; text-align:center;
+            background: rgba(0,255,255,0.08); border: 1.5px solid rgba(0,255,255,0.4);
+            color:#fff; font-family:inherit; font-size:15px; letter-spacing:3px;
+            cursor:pointer; border-radius:6px; transition:0.2s; pointer-events:auto;
+        }
+        .menu-btn:hover { background:rgba(0,255,255,0.2); border-color:#00ffff; transform:scale(1.03); box-shadow:0 0 20px rgba(0,255,255,0.3); }
+        .menu-btn.primary { background:rgba(0,255,255,0.15); border-color:#00ffff; font-size:18px; padding:20px; }
+        .menu-version { position:absolute; bottom:20px; color:rgba(255,255,255,0.2); font-size:10px; }
+
         /* CHARACTER SETUP OVERLAY */
         #character-setup {
             position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(10, 15, 25, 0.95); z-index: 2000;
-            display: flex; flex-direction: column; justify-content: center; align-items: center;
-            backdrop-filter: blur(10px);
-            cursor: default !important;
+            background: rgba(5, 8, 18, 0.96); z-index: 2500;
+            display: none; flex-direction: column; justify-content: center; align-items: center;
+            backdrop-filter: blur(12px);
         }
 
         .setup-box {
-            background: var(--primary); padding: 40px; border-radius: 12px;
-            border: 2px solid var(--accent); box-shadow: 0 0 30px rgba(52, 152, 219, 0.3);
-            text-align: center; width: 400px;
-            pointer-events: auto;
+            background: rgba(8,12,24,0.95); padding: 36px 40px; border-radius: 16px;
+            border: 1.5px solid rgba(0,255,255,0.5);
+            box-shadow: 0 0 40px rgba(0,255,255,0.15), inset 0 1px 0 rgba(255,255,255,0.05);
+            text-align: center; width: 460px; max-width:95vw; pointer-events: auto;
         }
 
         .setup-input {
-            width: 100%; padding: 12px; margin: 15px 0; background: #1a252f;
-            border: 1px solid var(--secondary); color: white; border-radius: 6px;
-            box-sizing: border-box; font-family: inherit; font-size: 16px;
-            cursor: text !important;
+            width: 100%; padding: 12px 14px; margin: 10px 0; background: rgba(255,255,255,0.05);
+            border: 1px solid rgba(0,255,255,0.3); color: white; border-radius: 8px;
+            box-sizing: border-box; font-family: inherit; font-size: 15px;
+            cursor: text !important; transition:0.2s;
         }
+        .setup-input:focus { outline:none; border-color:#00ffff; background:rgba(0,255,255,0.05); }
 
-        .color-picker {
-            display: flex; justify-content: center; gap: 15px; margin: 20px 0;
-        }
-        
+        .color-picker { display: flex; justify-content: center; flex-wrap:wrap; gap: 10px; margin: 14px 0; }
+
         .color-btn {
-            width: 40px; height: 40px; border-radius: 50%; cursor: pointer !important;
-            border: 3px solid transparent; transition: 0.2s;
-            pointer-events: auto;
+            width: 36px; height: 36px; border-radius: 50%; cursor: pointer !important;
+            border: 3px solid transparent; transition: 0.2s; pointer-events: auto;
         }
-        .color-btn.selected { border-color: white; transform: scale(1.1); }
+        .color-btn.selected { border-color: white; transform: scale(1.15); box-shadow:0 0 10px rgba(255,255,255,0.4); }
+
+        /* TUTORIAL OVERLAY */
+        #tutorial-panel {
+            position: fixed; right: 280px; bottom: 120px; width: 320px;
+            background: rgba(0,0,0,0.92); border: 1.5px solid #f1c40f;
+            border-radius: 10px; padding: 16px; z-index: 4000; display: none;
+            box-shadow: 0 0 20px rgba(241,196,15,0.3);
+        }
+        #tutorial-step { font-size:10px; color:#f1c40f; letter-spacing:2px; margin-bottom:6px; }
+        #tutorial-text { font-size:13px; color:#fff; line-height:1.6; margin-bottom:12px; }
+        .tut-btn { padding:8px 18px; background:rgba(241,196,15,0.2); border:1px solid #f1c40f; color:#fff; font-family:inherit; font-size:11px; border-radius:5px; cursor:pointer; margin-right:6px; }
+        .tut-btn:hover { background:rgba(241,196,15,0.4); }
+
+        /* GARAGE OVERLAY */
+        #garage-overlay {
+            position: fixed; top:0; left:0; width:100%; height:100%;
+            background: rgba(0,5,15,0.96); z-index: 3500; display: none;
+            flex-direction: column; align-items:center; padding: 30px; overflow-y:auto;
+            backdrop-filter: blur(8px);
+        }
+        .garage-title { font-size:24px; letter-spacing:6px; color:#00ffaa; margin-bottom:8px; }
+        .garage-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(200px,1fr)); gap:16px; width:100%; max-width:900px; margin-top:20px; }
+        .vehicle-card {
+            background:rgba(255,255,255,0.04); border:1.5px solid rgba(255,255,255,0.15);
+            border-radius:12px; padding:20px; text-align:center; transition:0.2s; cursor:default;
+        }
+        .vehicle-card:hover { border-color:#00ffaa; background:rgba(0,255,170,0.05); }
+        .vehicle-card.owned { border-color:#00ff88; }
+        .vehicle-icon { font-size:44px; margin-bottom:10px; }
+        .vehicle-name { font-size:14px; font-weight:bold; color:#fff; letter-spacing:2px; margin-bottom:4px; }
+        .vehicle-stats { font-size:10px; color:#aaa; line-height:1.6; margin:8px 0; }
+        .vehicle-price { font-size:13px; color:#f1c40f; font-weight:bold; margin-bottom:10px; }
+        .v-btn { width:100%; padding:9px; font-family:inherit; font-size:11px; border-radius:6px; cursor:pointer; font-weight:bold; letter-spacing:1px; border:none; transition:0.2s; }
+        .v-btn.buy { background:#00aa55; color:#fff; }
+        .v-btn.buy:hover { background:#00dd66; }
+        .v-btn.spawn { background:#0066cc; color:#fff; }
+        .v-btn.spawn:hover { background:#0088ff; }
+        .v-btn.disabled { background:#333; color:#666; cursor:not-allowed; }
+
+        /* PHONE OVERLAY */
+        #phone-overlay {
+            position:fixed; top:0; left:0; width:100%; height:100%;
+            z-index:5000; display:none; align-items:center; justify-content:center;
+            background:rgba(0,0,0,0.5);
+        }
+        .phone-body {
+            width:260px; background:#111; border-radius:32px; padding:20px 14px;
+            box-shadow: 0 0 40px rgba(0,0,0,0.8), inset 0 0 0 1px rgba(255,255,255,0.1);
+            display:flex; flex-direction:column; align-items:center; max-height:85vh;
+        }
+        .phone-notch { width:80px; height:5px; background:#222; border-radius:3px; margin-bottom:14px; }
+        .phone-screen { width:100%; background:#0a0a0a; border-radius:16px; padding:12px; min-height:380px; overflow-y:auto; }
+        .phone-status { font-size:9px; color:#666; text-align:right; margin-bottom:8px; letter-spacing:1px; }
+        .phone-apps { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; margin-bottom:12px; }
+        .phone-app-icon { display:flex; flex-direction:column; align-items:center; gap:3px; cursor:pointer; padding:6px 2px; border-radius:8px; transition:0.15s; }
+        .phone-app-icon:hover { background:rgba(255,255,255,0.1); }
+        .phone-app-icon .icon { font-size:24px; }
+        .phone-app-icon .label { font-size:7px; color:#aaa; letter-spacing:0.5px; text-align:center; }
+        .phone-app-panel { display:none; }
+        .phone-stat { display:flex; justify-content:space-between; padding:6px 4px; border-bottom:1px solid rgba(255,255,255,0.05); font-size:11px; }
+        .phone-stat b { color:#00ffaa; }
+        .phone-home-btn { width:50px; height:5px; background:#222; border-radius:3px; margin-top:14px; cursor:pointer; }
+        .phone-home-btn:hover { background:#444; }
 
         /* AI ADVISOR PANEL */
         #ai-advisor {
@@ -193,58 +338,186 @@
             font-style: italic; min-height: 80px;
         }
 
-        /* RESUME OVERLAY */
-        #resume-overlay {
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: rgba(10, 15, 25, 0.9); z-index: 5000;
-            display: none; flex-direction: column; justify-content: center; align-items: center;
-            cursor: pointer !important; backdrop-filter: blur(10px);
+        /* Click-to-look hint */
+        #click-to-look {
+            position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+            background: rgba(0,0,0,0.7); border: 1px solid #00ffff; color: #00ffff;
+            font-size: 11px; padding: 6px 18px; border-radius: 20px; z-index: 4500;
+            display: none; letter-spacing: 2px; pointer-events: none;
         }
     </style>
 </head>
 <body style="background: #050510;">
-    <div id="debug-log"></div>
+    <div id="debug-log" style="position:fixed;top:0;left:0;width:100%;max-height:50vh;overflow-y:auto;z-index:99999;display:none;font-family:monospace;font-size:12px;"></div>
 
-    <div id="resume-overlay">
-        <h1 style="color: var(--accent); letter-spacing: 15px; margin-bottom: 20px; font-size: 48px;">LINK SEVERED</h1>
-        <p style="color: #fff; font-size: 18px; letter-spacing: 2px; opacity: 0.8;">CLICK TO RE-ESTABLISH NEURAL CONNECTION</p>
+    <!-- MAIN MENU -->
+    <div id="main-menu">
+        <div class="menu-title">NEURAL METROPOLIS</div>
+        <div class="menu-subtitle">AI CITY BUILDER SIMULATION</div>
+        <button class="menu-btn primary" onclick="showCharacterSetup()">▶ &nbsp; NEW GAME</button>
+        <button class="menu-btn" onclick="showGarage()">🚗 &nbsp; GARAGE</button>
+        <button class="menu-btn" onclick="showCityMap()">🗺 &nbsp; CITY MAP</button>
+        <div class="menu-version">v1.0.0 · NEURAL METROPOLIS ENGINE</div>
+    </div>
+
+    <!-- GARAGE OVERLAY -->
+    <div id="garage-overlay">
+        <div class="garage-title">◈ VEHICLE DEALERSHIP</div>
+        <div style="color:#aaa; font-size:11px; letter-spacing:2px; margin-bottom:4px;">BUY AND MANAGE YOUR FLEET</div>
+        <div style="color:#00ffaa; font-size:12px;">💰 Balance: <b id="garage-balance">$0</b></div>
+        <div class="garage-grid" id="garage-grid"></div>
+        <button class="menu-btn" style="margin-top:24px; width:200px; font-size:12px;" onclick="hideGarage()">← BACK</button>
+    </div>
+
+    <!-- PHONE OVERLAY -->
+    <div id="phone-overlay">
+        <div class="phone-body">
+            <div class="phone-notch"></div>
+            <div class="phone-screen">
+                <div class="phone-status">NEURAL OS 1.0 &nbsp; ◉</div>
+                <!-- App icons (home screen) -->
+                <div id="phone-home">
+                    <div class="phone-apps">
+                        <div class="phone-app-icon" onclick="window.__PHONE__?.openApp('econ')">
+                            <div class="icon">💹</div><div class="label">ECONOMY</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__GAME_ENGINE__?.renderer?.openCityMap()">
+                            <div class="icon">🗺</div><div class="label">MAP</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="showGarage()">
+                            <div class="icon">🚗</div><div class="label">GARAGE</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__PHONE__?.openApp('tips')">
+                            <div class="icon">📖</div><div class="label">GUIDE</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__PHONE__?.openApp('shop')">
+                            <div class="icon">🏪</div><div class="label">SHOP</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__GAME_UI__?.toggleMusic()">
+                            <div class="icon">🎵</div><div class="label">MUSIC</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__GAME_ENGINE__?.renderer?.toggleRadio()">
+                            <div class="icon">📻</div><div class="label">RADIO</div>
+                        </div>
+                        <div class="phone-app-icon" onclick="window.__PHONE__?.hide()">
+                            <div class="icon">❌</div><div class="label">CLOSE</div>
+                        </div>
+                    </div>
+                    <!-- Economy stats panel -->
+                    <div class="phone-app-panel" id="phone-econ"></div>
+                    <!-- Tips panel -->
+                    <div class="phone-app-panel" id="phone-tips" style="font-size:10px; line-height:1.8; color:#ccc;">
+                        <b style="color:#00ffaa;">🚀 GET STARTED (3 STEPS):</b><br>
+                        1. MARKET GRID on → buy a green plot (E)<br>
+                        2. Build EDGE AI OFFICE → earns cash/sec<br>
+                        3. Add DATA + GPU → unlock CORE TOWER<br><br>
+                        <b style="color:#00ffaa;">🏗 BUILDING CHAIN:</b><br>
+                        Data Center → produces DATA<br>
+                        GPU Grid → DATA→COMPUTE<br>
+                        AI Office → COMPUTE→TOKENS<br>
+                        LLM Tower → needs all 3 resources<br><br>
+                        <b style="color:#00ffaa;">🎮 CONTROLS (press C for full list):</b><br>
+                        WASD: Move &nbsp; Space: Jump<br>
+                        H: Enter building &nbsp; J: Jetpack<br>
+                        F: Car &nbsp; B: Boat &nbsp; G: Jet &nbsp; M: Map<br>
+                        P: Phone &nbsp; V: Camera &nbsp; O: Rain<br>
+                        1-5: Weapons &nbsp; Click: Fire<br>
+                        <b style="color:#b06bff;">POWERS:</b> X Fly · Z Dash · Y Beam<br>
+                        U Smash · N Pound · I Shield
+                    </div>
+                    <!-- Shop panel -->
+                    <div class="phone-app-panel" id="phone-shop" style="font-size:11px;">
+                        <div style="color:#f1c40f; margin-bottom:8px; font-size:12px;">⚡ UPGRADES</div>
+                        <div class="phone-stat"><span>Research Boost</span><button onclick="window.__GAME_UI__?.buyUpgrade('research')" style="background:#0a4;border:none;color:#fff;padding:3px 8px;border-radius:4px;cursor:pointer;font-family:inherit;font-size:9px;">$5,000</button></div>
+                        <div class="phone-stat"><span>Efficiency Core</span><button onclick="window.__GAME_UI__?.buyUpgrade('efficiency')" style="background:#04a;border:none;color:#fff;padding:3px 8px;border-radius:4px;cursor:pointer;font-family:inherit;font-size:9px;">$8,000</button></div>
+                        <div class="phone-stat"><span>Anti-Glitch Module</span><button onclick="window.__GAME_UI__?.buyUpgrade('antiglitch')" style="background:#a04;border:none;color:#fff;padding:3px 8px;border-radius:4px;cursor:pointer;font-family:inherit;font-size:9px;">$3,000</button></div>
+                    </div>
+                </div>
+            </div>
+            <div class="phone-home-btn" onclick="window.__PHONE__?.hide()"></div>
+        </div>
+    </div>
+
+    <!-- Custom cursor element -->
+    <div id="game-cursor"><div class="dot"></div></div>
+    <div id="click-to-look">CLICK SCREEN TO LOOK AROUND</div>
+
+    <!-- TUTORIAL PANEL (simple 3-step) -->
+    <div id="tutorial-panel">
+        <div id="tutorial-step">TIP 1 / 3</div>
+        <div id="tutorial-text">WASD = Move &nbsp;|&nbsp; Right-click drag = Look around &nbsp;|&nbsp; V = Switch camera</div>
+        <button class="tut-btn" onclick="window.__GAME_UI__?.nextTutorialStep()">NEXT →</button>
+        <button class="tut-btn" onclick="document.getElementById('tutorial-panel').style.display='none'" style="opacity:0.5">SKIP</button>
     </div>
 
     <!-- WEAPON HUD -->
     <div id="weapon-hud" style="position: absolute; bottom: 20px; left: 20px; display: none; z-index: 2000; background: rgba(0,0,0,0.7); padding: 10px; border: 1px solid #ff00ff; border-radius: 8px; color: #fff; font-size: 14px; font-weight: bold; text-transform: uppercase;">
-        EQUIPPED: <span id="current-weapon" style="color: #00ffff;">PLASMA BLASTER</span>
-        <div style="font-size: 10px; opacity: 0.7; margin-top: 5px;">[1] Plasma | [2] Rocket | [3] Fists</div>
+        EQUIPPED: <span id="current-weapon" style="color: #00ffff;">PISTOL</span>
+        <div style="font-size: 10px; opacity: 0.7; margin-top: 5px;">[1] Pistol · [2] SMG · [3] Plasma · [4] Rocket · [5] Fists</div>
+    </div>
+
+    <!-- SUPERPOWER HUD -->
+    <div id="power-hud" style="position:absolute; bottom:96px; left:20px; display:none; z-index:2000; width:250px; background:rgba(6,2,16,0.78); padding:10px 12px; border:1px solid #b06bff; border-radius:10px; color:#fff; box-shadow:0 0 22px rgba(176,107,255,0.28);">
+        <div style="display:flex; justify-content:space-between; align-items:baseline; font-size:11px; letter-spacing:2px;">
+            <span style="color:#d9b7ff;">⚡ POWER</span>
+            <span id="power-state" style="color:#7ff0ff; font-size:10px;">READY</span>
+        </div>
+        <div style="height:9px; background:rgba(255,255,255,0.12); border-radius:5px; margin:7px 0 6px; overflow:hidden;">
+            <div id="power-bar-fill" style="height:100%; width:100%; background:linear-gradient(90deg,#00e5ff,#b06bff); transition:width 0.12s linear;"></div>
+        </div>
+        <div style="font-size:9px; opacity:0.75; line-height:1.55;">
+            [X] Fly &nbsp; [Z] Dash &nbsp; [Y] Beam<br>
+            [U] Smash &nbsp; [N] Pound &nbsp; [I] Shield
+        </div>
     </div>
 
     <div id="character-setup">
         <div class="setup-box">
-            <h1 style="margin-top:0; color: var(--accent); letter-spacing: 2px;">CITY ARCHITECT</h1>
-            <p style="opacity: 0.8; font-size: 14px;">Establish your identity before entering the simulation.</p>
-            
-            <input type="text" id="char-name" class="setup-input" placeholder="Enter Mayor Name" value="Architect-01">
-            
-            <p style="margin-bottom: 5px; font-size: 12px; opacity: 0.8; text-transform: uppercase;">Select Suit Color</p>
+            <div style="color:rgba(0,255,255,0.4); font-size:10px; letter-spacing:4px; margin-bottom:4px;">CHARACTER CREATION</div>
+            <h1 style="margin:0 0 4px 0; color: #00ffff; letter-spacing: 3px; font-size:22px;">ARCHITECT PROFILE</h1>
+            <p style="opacity: 0.5; font-size: 12px; margin-bottom:20px;">Define your identity before entering Neural Metropolis.</p>
+
+            <input type="text" id="char-name" class="setup-input" placeholder="Mayor Name" value="Architect-01">
+
+            <p style="margin-bottom: 8px; font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing:2px;">Suit Color</p>
             <div class="color-picker">
-                <div class="color-btn selected" style="background: #3498db;" data-color="0x3498db"></div>
-                <div class="color-btn" style="background: #e74c3c;" data-color="0xe74c3c"></div>
-                <div class="color-btn" style="background: #2ecc71;" data-color="0x2ecc71"></div>
-                <div class="color-btn" style="background: #f1c40f;" data-color="0xf1c40f"></div>
+                <div class="color-btn selected" style="background:#3498db;" data-color="0x3498db" title="Cyber Blue"></div>
+                <div class="color-btn" style="background:#e74c3c;" data-color="0xe74c3c" title="Neon Red"></div>
+                <div class="color-btn" style="background:#2ecc71;" data-color="0x2ecc71" title="Matrix Green"></div>
+                <div class="color-btn" style="background:#f1c40f;" data-color="0xf1c40f" title="Gold"></div>
+                <div class="color-btn" style="background:#9b59b6;" data-color="0x9b59b6" title="Synthwave Purple"></div>
+                <div class="color-btn" style="background:#e67e22;" data-color="0xe67e22" title="Ember Orange"></div>
+                <div class="color-btn" style="background:#1abc9c;" data-color="0x1abc9c" title="Teal Neon"></div>
+                <div class="color-btn" style="background:#fff;" data-color="0xffffff" title="Ghost White"></div>
             </div>
 
-            <p style="margin-bottom: 5px; font-size: 12px; opacity: 0.8; text-transform: uppercase;">Select Accessory</p>
-            <select id="char-accessory" class="setup-input" style="cursor: pointer !important; margin-top: 0;">
-                <option value="0">Standard Jetpack</option>
-                <option value="1">Cyber Wings</option>
-                <option value="2">Neon Cape</option>
-                <option value="3">Drone Pet</option>
-                <option value="4">Shoulder Turret</option>
-                <option value="5">Halo Ring</option>
-                <option value="6">Cyber Katana</option>
-                <option value="7">Spiky Armor</option>
-                <option value="8">Wizard Hat</option>
+            <p style="margin:12px 0 8px; font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing:2px;">Hero Suit</p>
+            <select id="char-suit" class="setup-input" style="cursor:pointer;">
+                <option value="0">🕶 Architect (no cape)</option>
+                <option value="1">🦸 Crimson Volt — gold trim, long cape</option>
+                <option value="2">🌊 Azure Signal — cyan visor, long cape</option>
+                <option value="3">🌿 Emerald Root — short cape</option>
+                <option value="4">🔮 Violet Vector — magenta trim, long cape</option>
+                <option value="5">☀ Solar Flare — short cape</option>
             </select>
 
-            <button class="build-btn" id="btn-deploy" style="width: 100%; padding: 15px; font-size: 16px; margin-top: 10px;">DEPLOY TO CITY</button>
+            <p style="margin:12px 0 8px; font-size: 10px; opacity: 0.6; text-transform: uppercase; letter-spacing:2px;">Signature Gear</p>
+            <select id="char-accessory" class="setup-input" style="cursor:pointer;">
+                <option value="0">⚡ Standard Jetpack</option>
+                <option value="1">🦅 Cyber Wings</option>
+                <option value="2">🌊 Neon Cape</option>
+                <option value="3">🤖 Drone Companion</option>
+                <option value="4">🔫 Shoulder Turret</option>
+                <option value="5">✨ Halo Ring</option>
+                <option value="6">⚔ Cyber Katana</option>
+                <option value="7">🛡 Spiked Armor</option>
+                <option value="8">🧙 Wizard Hat</option>
+            </select>
+
+            <div style="display:flex; gap:10px; margin-top:16px;">
+                <button class="build-btn" onclick="showMainMenu()" style="flex:1; padding:12px; font-size:12px; opacity:0.7;">← BACK</button>
+                <button class="build-btn" id="btn-deploy" style="flex:2; padding:14px; font-size:15px; background:rgba(0,255,255,0.15); border-color:#00ffff;">DEPLOY →</button>
+            </div>
         </div>
     </div>
 
@@ -285,6 +558,7 @@
                 <div style="text-align: right; margin-left: 20px;">
                     <div style="font-size: 12px; opacity: 0.8;">TIME: <span id="clock-time">08:00</span></div>
                     <div style="font-size: 10px; opacity: 0.6;">WEATHER: <span id="weather-status">CLEAR</span></div>
+                    <div style="font-size: 10px; opacity: 0.5; color: #00ffff;"><span id="fps-counter">--</span></div>
                 </div>
             </div>
         </div>
@@ -311,44 +585,19 @@
             <div class="hud-panel" style="margin-bottom: 10px;">
                 <div class="panel-header">Building Access</div>
                 <div style="padding: 12px; display: flex; flex-direction: column; gap: 8px;">
-                    <button class="build-btn" id="btn-enter-building" style="width: 100%; background: rgba(46, 204, 113, 0.3); border-color: #2ecc71;" onclick="window.__GAME_ENGINE__.renderer.toggleInterior()">ENTER BUILDING</button>
-                    <button class="build-btn" id="btn-toggle-map" style="width: 100%; background: rgba(52, 152, 219, 0.3); border-color: #3498db; margin-top: 5px;" onclick="document.getElementById('full-map').style.display = document.getElementById('full-map').style.display === 'none' ? 'block' : 'none'">NEURAL GRID MAP</button>
-                    <div id="building-dist-hint" style="font-size: 10px; opacity: 0.7; text-align: center;">Stand near a tower to unlock</div>
+                    <button class="build-btn" id="btn-enter-building" style="width: 100%; background: rgba(46, 204, 113, 0.3); border-color: #2ecc71;" onclick="window.__GAME_ENGINE__.renderer.toggleInterior()">ENTER BUILDING [H]</button>
+                    <button class="build-btn" id="btn-toggle-map" style="width: 100%; background: rgba(0,255,170,0.15); border-color: #00ffaa; margin-top: 5px;" onclick="window.__GAME_ENGINE__?.renderer?.openCityMap()">CITY MAP [M]</button>
+                    <div id="building-dist-hint" style="font-size: 10px; opacity: 0.7; text-align: center;">Find a yellow marker to go inside</div>
                 </div>
-            </div>
-            <div id="full-map" style="display: none; position: fixed; top: 10%; left: 10%; width: 80%; height: 80%; background: rgba(0,0,0,0.9); border: 2px solid #3498db; z-index: 1000; padding: 20px;">
-                <div class="panel-header">Metropolis Neural Map</div>
-                <div style="color: #fff; font-size: 12px; margin-top: 10px;">
-                    <b>LANDMARKS:</b><br>
-                    - [SECTOR 1:1] GPT-4o Citadel<br>
-                    - [SECTOR -1:1] Claude 3.5 Spire<br>
-                    - [SECTOR 1:-1] Llama-3 Overlook<br>
-                    - [SECTOR -1:-1] Mistral Obelisk<br><br>
-                    <b>INFRASTRUCTURE:</b><br>
-                    - Roads: Neon Cyan Lines (125m Grid)<br>
-                    - Pedestrians: 500+ Simulated Citizens
-                </div>
-                <button class="build-btn" style="position: absolute; bottom: 20px; right: 20px;" onclick="document.getElementById('full-map').style.display = 'none'">CLOSE MAP</button>
             </div>
             <div class="hud-panel" style="margin-bottom: 10px;">
                 <div class="panel-header">Controls</div>
-                <div style="padding: 12px; font-size: 11px; line-height: 1.4;">
-                    <b>WASD</b>: Move / Drive / Fly<br>
-                    <b>Space</b>: Jump / Accel<br>
-                    <b>C</b>: Crouch / Brake<br>
-                    <b>V</b>: Toggle FPS Mode<br>
-                    <b>E</b>: Enter Building / Lift<br>
-                    <b>F</b>: Link to Vehicle / Bike<br>
-                    <b>G</b>: Enter Jet Plane<br>
-                    <b>R</b>: Toggle Radio | <b>T</b>: Skip Track<br>
-                    <b>J</b>: Toggle Jetpack<br>
-                    <b>L</b>: Toggle Day/Night<br>
-                    <b>1, 2, 3</b>: Switch Weapons<br>
-                    <b>L-Click</b>: Fire / Build<br>
-                    <br>
-                    <span style="color: #ff00ff; font-weight: bold;">-- CHEATS --</span><br>
-                    <b>O</b>: Toggle Weather<br>
-                    <b>P</b>: Cycle Time
+                <div style="padding: 12px; font-size: 11px; line-height: 1.5;">
+                    <b style="color:#00ffff;">CITY</b> Click Plot · E Buy Land<br>
+                    <b style="color:#00ffff;">MOVE</b> WASD · Space Jump · J Jet<br>
+                    <b style="color:#00ffff;">CAM</b> V Toggle · G Jet · F Car<br>
+                    <b style="color:#00ffff;">WORLD</b> H Enter · M Map · O Rain<br>
+                    <b style="color:#00ffff;">COMBAT</b> 1/2/3 Weapons · Click Fire
                 </div>
             </div>
             <div class="hud-panel">
@@ -358,11 +607,21 @@
                     [SYSTEM] Awaiting construction orders.<br>
                 </div>
             </div>
+        </div><!-- end side-panel -->
+
+        <!-- MINIMAP (GTA Canvas Radar) -->
+        <div id="minimap-container">
+            <canvas id="minimap-canvas" width="200" height="200" style="display:block;"></canvas>
         </div>
 
-        <!-- MINIMAP -->
-        <div id="minimap-container" class="hud-panel">
-            <div style="position: absolute; bottom: 8px; left: 8px; font-size: 10px; font-weight: bold; text-shadow: 0 1px 2px #000;">SATELLITE</div>
+        <!-- MARKER ENTER BUTTON -->
+        <button id="marker-enter-btn" onclick="window.__GAME_ENGINE__?.renderer?.toggleInterior()">ENTER</button>
+
+        <!-- BUILDING INFO CARD -->
+        <div id="building-info-card">
+            <div id="bic-name">BUILDING</div>
+            <div id="bic-type">Type</div>
+            <div id="bic-action">[H] ENTER</div>
         </div>
 
         <!-- AI ADVISOR -->
@@ -390,15 +649,16 @@
                 <button id="btn-grid-toggle" class="build-btn" style="background: rgba(46, 204, 113, 0.2); border-color: #2ecc71; font-size: 9px; padding: 5px;" onclick="window.__GAME_ENGINE__.toggleMarketGrid()">MARKET GRID: OFF</button>
             </div>
             <button class="build-btn" style="background: #c0392b; border-color: #c0392b;" onclick="window.__GAME_ENGINE__.selectedBuildingToPlace = 0; document.querySelectorAll('.build-btn').forEach(b => b.classList.remove('active'));">CANCEL</button>
-            <button class="build-btn" data-type="SmallModel">COMMERCIAL OFFICE</button>
-            <button class="build-btn" data-type="ResearchLab">UNIVERSITY</button>
-            <button class="build-btn" data-type="DataCenter">DATA CENTER</button>
-            <button class="build-btn" data-type="GPUCluster">GPU GRID</button>
-            <button class="build-btn" data-type="InferenceFactory">FACTORY</button>
-            <button class="build-btn" data-type="VLMVilla">VLM VILLA</button>
-            <button class="build-btn" data-type="AgentHub">AGENT HUB</button>
-            <button class="build-btn" data-type="GunStore" style="background: rgba(255, 51, 51, 0.2); border-color: #ff3333;">GUN STORE</button>
-            <button class="build-btn" data-type="LLMTower" style="background: rgba(52, 152, 219, 0.2); border-color: var(--accent);">CORE TOWER</button>
+            <button class="build-btn" data-type="DataCenter" title="$600 | Produces Data">DATA CENTER</button>
+            <button class="build-btn" data-type="GPUCluster" title="$1,500 | Produces Compute">GPU GRID</button>
+            <button class="build-btn" data-type="SmallModel" title="$450 | Token Producer">EDGE AI OFFICE</button>
+            <button class="build-btn" data-type="MediumModel" title="$2,200 | Mid-Tier Token Producer">MID-TIER HUB</button>
+            <button class="build-btn" data-type="ResearchLab" title="$2,500 | Generates Research">UNIVERSITY</button>
+            <button class="build-btn" data-type="InferenceFactory" title="$3,500 | Mass Token Output">FACTORY</button>
+            <button class="build-btn" data-type="VLMVilla" title="$5,000 | VLM Tokens">VLM VILLA</button>
+            <button class="build-btn" data-type="AgentHub" title="$4,000 | Boosts Efficiency">AGENT HUB</button>
+            <button class="build-btn" data-type="GunStore" title="$2,000 | Unlocks Combat" style="background: rgba(255, 51, 51, 0.2); border-color: #ff3333;">GUN STORE</button>
+            <button class="build-btn" data-type="LLMTower" title="$12,000 | Massive Revenue (Req. Research)" style="background: rgba(52, 152, 219, 0.2); border-color: var(--accent);">CORE TOWER ★</button>
         </div>
         
         <!-- INTERIOR BUILDER MENU -->
@@ -418,6 +678,233 @@
         <div style="position: absolute; top: 50%; left: 0; width: 100%; height: 2px; background: rgba(0,255,255,0.5); transform: translateY(-50%);"></div>
         <div style="position: absolute; left: 50%; top: 0; width: 2px; height: 100%; background: rgba(0,255,255,0.5); transform: translateX(-50%);"></div>
     </div>
+
+    <!-- CITY MAP OVERLAY (fixed, Minecraft/GTA style) -->
+    <div id="city-map-panel">
+        <div style="font-size:13px; font-weight:bold; color:#ff6bd6; letter-spacing:3px; margin-bottom:4px; text-align:center;">◉ NEURAL METROPOLIS — ISLAND MAP</div>
+        <div style="font-size:10px; opacity:0.6; margin-bottom:9px; text-align:center;">DRAG TO PAN · SCROLL TO ZOOM · CLICK TO SET A WAYPOINT · RIGHT-CLICK TO CLEAR</div>
+        <canvas id="citymap-canvas" width="760" height="600" style="cursor:crosshair;"></canvas>
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; font-size:10px; max-width:760px; justify-content:center;">
+            <span><span class="map-legend-dot" style="background:#00ffff;"></span>Data Center</span>
+            <span><span class="map-legend-dot" style="background:#ffaa00;"></span>GPU Cluster</span>
+            <span><span class="map-legend-dot" style="background:#00ff88;"></span>Research Lab</span>
+            <span><span class="map-legend-dot" style="background:#8888ff;"></span>AI Office</span>
+            <span><span class="map-legend-dot" style="background:#ff00ff;"></span>LLM Tower</span>
+            <span><span class="map-legend-dot" style="background:#686de0;"></span>Factory</span>
+            <span><span class="map-legend-dot" style="background:#ff3333;"></span>Gun Store</span>
+            <span><span class="map-legend-dot" style="background:#f1c40f;"></span>★ Landmark</span>
+            <span><span class="map-legend-dot" style="background:#4fd8ff;"></span>Hero</span>
+            <span><span class="map-legend-dot" style="background:#ff3b3b;"></span>Villain</span>
+            <span><span class="map-legend-dot" style="background:#dff6ff;"></span>Boat</span>
+            <span><span class="map-legend-dot" style="background:#ff3bd0;"></span>Waypoint</span>
+            <span><span class="map-legend-dot" style="background:#ffffff;"></span>◎ You</span>
+        </div>
+        <div style="display:flex; gap:10px; margin-top:12px;">
+            <button class="build-btn" style="padding:8px 26px; background:rgba(255,59,208,0.18); border-color:#ff3bd0;" onclick="window.__RENDERER__?.fastTravelToWaypoint()">✈ TRAVEL TO WAYPOINT [ENTER]</button>
+            <button class="build-btn" style="padding:8px 30px;" onclick="document.getElementById('city-map-panel').style.display='none'">CLOSE [M]</button>
+        </div>
+    </div>
+
+    <!-- CONTROLS / HELP OVERLAY (press C or ?) -->
+    <div id="controls-overlay" style="position:fixed; inset:0; z-index:6000; display:none; align-items:center; justify-content:center; background:rgba(2,6,14,0.92); backdrop-filter:blur(6px);">
+        <div style="width:min(820px,92vw); max-height:88vh; overflow-y:auto; background:linear-gradient(180deg,rgba(10,18,30,0.98),rgba(6,10,20,0.98)); border:1.5px solid #00ffaa; border-radius:16px; padding:26px 30px; box-shadow:0 0 50px rgba(0,255,170,0.25);">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <div style="font-size:22px; letter-spacing:4px; color:#00ffaa;">◈ HOW TO PLAY</div>
+                <button onclick="document.getElementById('controls-overlay').style.display='none'" style="background:#c0392b; border:none; color:#fff; font-family:inherit; padding:8px 16px; border-radius:8px; cursor:pointer; letter-spacing:2px;">CLOSE ✕</button>
+            </div>
+            <div style="color:#9fb; font-size:11px; letter-spacing:2px; margin-bottom:18px;">BUILD YOUR AI EMPIRE · GTA-STYLE OPEN WORLD</div>
+
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:22px;">
+                <div>
+                    <div style="color:#00ffaa; font-weight:bold; margin-bottom:8px; letter-spacing:1px;">🏙 BUILD YOUR AI CITY</div>
+                    <ol style="font-size:13px; line-height:1.9; color:#dfe; padding-left:18px; margin:0;">
+                        <li>Click <b style="color:#2ecc71;">MARKET GRID</b> (bottom-left) to reveal land for sale.</li>
+                        <li>Walk onto a <b style="color:#2ecc71;">green plot</b> and press <b>E</b> to buy it.</li>
+                        <li>Pick <b style="color:#8af;">EDGE AI OFFICE</b> from the build bar — it earns cash every second.</li>
+                        <li>Feed bigger models with a <b style="color:#0ff;">DATA CENTER</b> + <b style="color:#fa0;">GPU GRID</b>.</li>
+                        <li>Save up & unlock the <b style="color:#f0f;">CORE LLM TOWER</b> for huge revenue.</li>
+                        <li>Click a building to <b>UPGRADE</b> it. Watch your rank climb!</li>
+                    </ol>
+                </div>
+                <div>
+                    <div style="color:#00ffaa; font-weight:bold; margin-bottom:8px; letter-spacing:1px;">🎮 CONTROLS</div>
+                    <table style="font-size:12.5px; line-height:1.7; color:#dfe; width:100%; border-collapse:collapse;">
+                        <tr><td style="color:#00ffff; width:90px;"><b>WASD</b></td><td>Move around</td></tr>
+                        <tr><td style="color:#00ffff;"><b>Mouse</b></td><td>Look (click screen to lock)</td></tr>
+                        <tr><td style="color:#ffcf5c;"><b>R-Mouse</b></td><td>Aim down sights (zoom + steady)</td></tr>
+                        <tr><td style="color:#ffcf5c;"><b>Hold L-Mouse</b></td><td>Auto-fire (SMG)</td></tr>
+                        <tr><td style="color:#ff6bd6;"><b>Enter</b></td><td>Fast travel to waypoint</td></tr>
+                        <tr><td style="color:#00ffff;"><b>Space</b></td><td>Jump</td></tr>
+                        <tr><td style="color:#00ffff;"><b>V</b></td><td>Switch camera (over/1st/map)</td></tr>
+                        <tr><td style="color:#00ffff;"><b>E</b></td><td>Buy land plot</td></tr>
+                        <tr><td style="color:#00ffff;"><b>H</b></td><td>Enter / exit building</td></tr>
+                        <tr><td style="color:#00ffff;"><b>F</b></td><td>Enter / exit car</td></tr>
+                        <tr><td style="color:#ff6bd6;"><b>B</b></td><td>Board / leave boat 🚤</td></tr>
+                        <tr><td style="color:#00ffff;"><b>G</b> / <b>J</b></td><td>Jet / Jetpack</td></tr>
+                        <tr><td style="color:#00ffff;"><b>M</b></td><td>World map (drag, zoom, waypoint)</td></tr>
+                        <tr><td style="color:#00ffff;"><b>P</b></td><td>Phone</td></tr>
+                        <tr><td style="color:#00ffff;"><b>1–5</b></td><td>Pistol · SMG · Plasma · Rocket · Fists</td></tr>
+                        <tr><td style="color:#00ffff;"><b>Click</b></td><td>Fire weapon · place building</td></tr>
+                        <tr><td style="color:#00ffff;"><b>R</b>/<b>T</b></td><td>Radio on/off · skip track</td></tr>
+                        <tr><td style="color:#00ffff;"><b>O</b> / <b>L</b></td><td>Cycle weather · advance time</td></tr>
+                        <tr><td style="color:#00ffff;"><b>K</b></td><td>Vice-City sunset mode 🌅</td></tr>
+                        <tr><td style="color:#00ffff;"><b>C</b></td><td>Open / close this help</td></tr>
+                    </table>
+                </div>
+            </div>
+
+            <div style="margin-top:20px; padding-top:16px; border-top:1px solid rgba(0,255,170,0.22); display:grid; grid-template-columns:1fr 1fr; gap:22px;">
+                <div>
+                    <div style="color:#b06bff; font-weight:bold; margin-bottom:8px; letter-spacing:1px;">🦸 SUPERPOWERS</div>
+                    <table style="font-size:12.5px; line-height:1.7; color:#dfe; width:100%; border-collapse:collapse;">
+                        <tr><td style="color:#b06bff; width:90px;"><b>X</b></td><td>Flight — Space up, Ctrl down</td></tr>
+                        <tr><td style="color:#b06bff;"><b>Z</b></td><td>Sonic dash</td></tr>
+                        <tr><td style="color:#b06bff;"><b>Y</b></td><td>Kinetic eye beam</td></tr>
+                        <tr><td style="color:#b06bff;"><b>U</b></td><td>Shockwave punch — hurls cars</td></tr>
+                        <tr><td style="color:#b06bff;"><b>N</b></td><td>Ground pound (from the air)</td></tr>
+                        <tr><td style="color:#b06bff;"><b>I</b></td><td>Aegis shield — 8s invulnerable</td></tr>
+                    </table>
+                    <div style="font-size:11px; opacity:0.65; margin-top:8px;">Powers share one energy bar. It refills when you are not flying.</div>
+                </div>
+                <div>
+                    <div style="color:#ff6bd6; font-weight:bold; margin-bottom:8px; letter-spacing:1px;">🌴 THE ISLAND</div>
+                    <ul style="font-size:12.5px; line-height:1.8; color:#dfe; padding-left:18px; margin:0;">
+                        <li>Walk off the <b style="color:#ffe6a8;">beach</b> into the bay — you will start swimming.</li>
+                        <li>Press <b style="color:#ff6bd6;">B</b> near any hull to take the wheel. <b>Shift</b> boosts.</li>
+                        <li>Sail across the bay and climb the <b style="color:#e6e0ff;">snow-capped mountains</b>.</li>
+                        <li>Costumed <b style="color:#4fd8ff;">heroes</b> hunt <b style="color:#ff3b3b;">villains</b> over the skyline. Join in, or stay clear.</li>
+                        <li>Open the map with <b>M</b>, then click to drop a waypoint.</li>
+                    </ul>
+                </div>
+            </div>
+            <button onclick="document.getElementById('controls-overlay').style.display='none'" style="margin-top:20px; width:100%; padding:13px; background:rgba(0,255,170,0.15); border:1.5px solid #00ffaa; color:#fff; font-family:inherit; font-size:14px; letter-spacing:3px; border-radius:10px; cursor:pointer;">▶ GOT IT — START BUILDING</button>
+        </div>
+    </div>
+
+    <!-- Floating help button -->
+    <button id="help-fab" title="How to play (C)" onclick="document.getElementById('controls-overlay').style.display='flex'" style="position:fixed; bottom:18px; right:18px; z-index:5500; width:46px; height:46px; border-radius:50%; background:rgba(0,255,170,0.18); border:1.5px solid #00ffaa; color:#00ffaa; font-size:22px; font-weight:bold; cursor:pointer; box-shadow:0 0 18px rgba(0,255,170,0.35);">?</button>
+
+    <script>
+    // ── Custom cursor tracking ──
+    (function() {
+        const c = document.getElementById('game-cursor');
+        const hint = document.getElementById('click-to-look');
+        if (c) document.addEventListener('mousemove', (e) => { c.style.left = e.clientX + 'px'; c.style.top = e.clientY + 'px'; });
+        document.addEventListener('pointerlockchange', () => {
+            const locked = !!document.pointerLockElement;
+            if (hint) hint.style.display = (!locked && window.__GAME_STARTED__) ? 'block' : 'none';
+        });
+        // Help overlay: C or ? toggles, Esc closes
+        document.addEventListener('keydown', (e) => {
+            const t = e.target;
+            if (t && /^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName)) return;
+            const ov = document.getElementById('controls-overlay');
+            if (!ov) return;
+            if (e.code === 'KeyC' || e.key === '?') {
+                ov.style.display = ov.style.display === 'flex' ? 'none' : 'flex';
+            } else if (e.code === 'Escape' && ov.style.display === 'flex') {
+                ov.style.display = 'none';
+            }
+        });
+    })();
+
+    // ── Menu navigation — assigned to window so onclick attrs can find them ──
+    window.showMainMenu = function() {
+        document.getElementById('main-menu').style.display = 'flex';
+        document.getElementById('character-setup').style.display = 'none';
+        document.getElementById('garage-overlay').style.display = 'none';
+    };
+    window.showCharacterSetup = function() {
+        document.getElementById('main-menu').style.display = 'none';
+        document.getElementById('character-setup').style.display = 'flex';
+    };
+    window.showGarage = function() {
+        document.getElementById('main-menu').style.display = 'none';
+        document.getElementById('garage-overlay').style.display = 'flex';
+        window.__GARAGE__?.refresh();
+    };
+    window.hideGarage = function() {
+        document.getElementById('garage-overlay').style.display = 'none';
+        if (!window.__GAME_STARTED__) {
+            document.getElementById('main-menu').style.display = 'flex';
+        }
+    };
+    window.showCityMap = function() {
+        document.getElementById('city-map-panel').style.display = 'flex';
+        window.__GAME_ENGINE__?.renderer?.openCityMap(window.__GAME_ENGINE__?.world);
+    };
+
+    // ── Garage data ──────────────────────────────────────────────────
+    window.__VEHICLES__ = [
+        { id:'car',   name:'PERSONAL CAR',    icon:'🚗', price:0,      owned:true,  stats:'Top Speed: 120 km/h\nHandling: ★★★☆☆\nStyle: ★★☆☆☆', color:0x00ffff },
+        { id:'sport', name:'SPORTS CAR',      icon:'🏎', price:15000,  owned:false, stats:'Top Speed: 220 km/h\nHandling: ★★★★☆\nStyle: ★★★★★', color:0xff3300 },
+        { id:'bike',  name:'CYBER BIKE',      icon:'🏍', price:3000,   owned:false, stats:'Top Speed: 160 km/h\nHandling: ★★★★★\nStyle: ★★★☆☆', color:0xff00ff },
+        { id:'police',name:'POLICE CRUISER',  icon:'🚔', price:20000,  owned:false, stats:'Top Speed: 180 km/h\nHandling: ★★★☆☆\nStyle: ★★★★☆', color:0x3355ff },
+        { id:'plane', name:'FIGHTER JET',     icon:'✈',  price:50000,  owned:false, stats:'Altitude: Unlimited\nSpeed: 400 km/h\nStyle: ★★★★★', color:0xffffff },
+        { id:'heli',  name:'NEURAL CHOPPER',  icon:'🚁', price:35000,  owned:false, stats:'Hover: Yes\nSpeed: 200 km/h\nStyle: ★★★★☆', color:0x00ff88 },
+    ];
+
+    window.__GARAGE__ = {
+        refresh() {
+            const grid = document.getElementById('garage-grid');
+            const bal = document.getElementById('garage-balance');
+            if (!grid) return;
+            const funds = window.globalResources ? window.globalResources.revenue : 25000;
+            if (bal) bal.innerText = '$' + Math.floor(funds).toLocaleString();
+            grid.innerHTML = '';
+            window.__VEHICLES__.forEach(v => {
+                const owned = v.owned;
+                const canBuy = !owned && (funds ?? 0) >= v.price;
+                const card = document.createElement('div');
+                card.className = 'vehicle-card' + (owned ? ' owned' : '');
+                card.innerHTML = `
+                    <div class="vehicle-icon">${v.icon}</div>
+                    <div class="vehicle-name">${v.name}</div>
+                    <div class="vehicle-stats">${v.stats.replace(/\n/g,'<br>')}</div>
+                    <div class="vehicle-price">${owned ? '✅ OWNED' : '$' + v.price.toLocaleString()}</div>
+                    ${owned
+                        ? `<button class="v-btn spawn" onclick="window.__GARAGE__.spawn('${v.id}')">SPAWN & RIDE</button>`
+                        : `<button class="v-btn buy ${canBuy ? '' : 'disabled'}" onclick="window.__GARAGE__.buy('${v.id}')">${canBuy ? 'BUY NOW' : 'NEED $' + (v.price - Math.floor(funds)).toLocaleString() + ' MORE'}</button>`}
+                `;
+                grid.appendChild(card);
+            });
+        },
+        buy(id) {
+            const v = window.__VEHICLES__.find(x => x.id === id);
+            if (!v || v.owned) return;
+            const gr = window.globalResources;
+            if (gr && gr.revenue >= v.price) {
+                gr.revenue -= v.price;
+                v.owned = true;
+                window.__GAME_UI__?.showNotification('VEHICLE PURCHASED: ' + v.name);
+                window.__GAME_UI__?.playSFX('purchase');
+                this.refresh();
+            } else {
+                window.__GAME_UI__?.showNotification('INSUFFICIENT FUNDS', true);
+            }
+        },
+        spawn(id) {
+            const v = window.__VEHICLES__.find(x => x.id === id);
+            if (!v) return;
+            const r = window.__RENDERER__;
+            if (id === 'plane') {
+                r?.togglePlane();
+            } else if (id === 'bike') {
+                if (r) r.ridingBikeId = 0;
+            } else {
+                // Move car to 6 units in front of player so they can see it
+                if (r && r.characterMesh && r.playerCarMesh) {
+                    const p = r.characterMesh.position;
+                    r.playerCarMesh.position.set(p.x + 8, 0, p.z + 8);
+                }
+                r?.toggleVehicle();
+            }
+            window.hideGarage();
+            window.__GAME_UI__?.logFeed('SPAWNED: ' + v.name);
+            window.__GAME_UI__?.showNotification('🚗 VEHICLE SPAWNED NEXT TO YOU — PRESS F TO MOUNT');
+        }
+    };
+    </script>
 
     <script type="module" src="/src/main.ts"></script>
 </body>

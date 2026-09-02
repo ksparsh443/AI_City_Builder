@@ -12,7 +12,7 @@ export class PhysicsWorld {
             PhysicsWorld.instance = new PhysicsWorld();
             await RAPIER.init(); 
             PhysicsWorld.instance.RAPIER = RAPIER;
-            const gravity = { x: 0.0, y: -9.81, z: 0.0 };
+            const gravity = { x: 0.0, y: -9.81, z: 0.0 }; 
             PhysicsWorld.instance.world = new RAPIER.World(gravity);
         }
         return PhysicsWorld.instance;
@@ -22,7 +22,7 @@ export class PhysicsWorld {
         return PhysicsWorld.instance;
     }
 
-    public step() {
+    public step(_dt?: number) {
         if (this.world) this.world.step();
     }
 }

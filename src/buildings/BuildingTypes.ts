@@ -77,6 +77,11 @@ export const BuildingConfigs: Record<number, BuildingConfig> = {
         description: "A monument to the infinite. Generates massive wealth.",
         cost: 50000, maintenance: 2000, dataP: 0, dataC: 500, compP: 0, compC: 2000, resP: 100, tokensP: 50000, tokensC: 0, color: 0xffffff, isMoneyMaker: true
     },
+    [BuildingType.MediumModel]: {
+        name: "Mid-Tier Model Hub",
+        description: "Medium-scale AI model. Good balance of cost and output.",
+        cost: 2200, maintenance: 120, dataP: 0, dataC: 25, compP: 0, compC: 80, resP: 8, tokensP: 2500, tokensC: 0, color: 0xaa44ff, isMoneyMaker: true
+    },
     [BuildingType.GunStore]: {
         name: "Ammu-Nation Node",
         description: "Tactical armament terminal. Unlocks heavy weaponry.",

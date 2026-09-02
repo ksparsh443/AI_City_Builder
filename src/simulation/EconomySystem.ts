@@ -24,7 +24,7 @@ export const globalResources: GlobalResources = {
     compute: 0,
     data: 0,
     research: 0,
-    revenue: 5000, 
+    revenue: 25000,   // Enough to buy several plots and buildings to get started
     revenueRate: 0,
     totalTokensProduced: 0,
     totalTokensDemanded: 0,
@@ -34,6 +34,9 @@ export const globalResources: GlobalResources = {
     glitchCount: 0,
     marketVolatility: 1.0
 };
+
+// Expose for plain HTML script blocks
+(window as any).globalResources = globalResources;
 
 export const economyQuery = defineQuery([EconomyNode]);
 
@@ -94,9 +97,15 @@ export function economySystem(world: any, dt: number) {
     const globalBaseDemand = 200 + (globalResources.research * 5);
     cityTokenC += globalBaseDemand;
 
-    // 2. EFFICIENCY
-    const computeHealth = cityCompC > 0 ? Math.min(1.0, cityCompP / cityCompC) : 1.0;
-    const dataHealth = cityDataC > 0 ? Math.min(1.0, cityDataP / cityDataC) : 1.0;
+    // 2. EFFICIENCY — resource chain: data feeds compute, compute feeds tokens
+    // Data surplus/deficit scales compute production
+    const dataSurplus = cityDataP - cityDataC;
+    const dataHealth = cityDataC > 0 ? Math.min(1.0, cityDataP / cityDataC) : (cityDataP > 0 ? 1.0 : 0.5);
+    // Effective compute = raw compute scaled by data availability
+    const effectiveCompP = cityCompP * Math.max(0.1, dataHealth);
+    const computeHealth = cityCompC > 0 ? Math.min(1.0, effectiveCompP / cityCompC) : (effectiveCompP > 0 ? 1.0 : 0.5);
+    // Token production is further scaled by compute availability
+    const effectiveTokenP = cityTokenP * Math.max(0.1, computeHealth);
     const overallEfficiency = computeHealth * 0.7 + dataHealth * 0.3;
     globalResources.cityEfficiency = overallEfficiency;
 
@@ -112,20 +121,29 @@ export function economySystem(world: any, dt: number) {
     globalResources.tokenMarketPrice += (targetPrice - globalResources.tokenMarketPrice) * dt * 0.1;
 
     // 4. SURGE LOGIC
+    const wasInSurge = globalResources.surgeTimer > -8 && globalResources.surgeTimer <= 0;
     globalResources.surgeTimer -= dt;
     let surgeMult = 1.0;
     if (globalResources.surgeTimer <= 0) {
-        if (globalResources.surgeTimer > -8) surgeMult = 2.5; 
-        else globalResources.surgeTimer = 30 + Math.random() * 60;
+        if (globalResources.surgeTimer > -8) {
+            surgeMult = 2.5;
+            // Announce surge start
+            if (!wasInSurge && cityTokenP > 0) {
+                (window as any).__GAME_UI__?.playSFX?.('surge');
+                (window as any).__GAME_UI__?.logFeed?.('<span style="color:#f1c40f;">⚡ DEMAND SURGE ACTIVE! 2.5x REVENUE!</span>');
+            }
+        } else {
+            globalResources.surgeTimer = 30 + Math.random() * 60;
+        }
     }
 
-    // 5. REVENUE
-    const rawIncome = (cityTokenP * globalResources.tokenMarketPrice * overallEfficiency * surgeMult);
+    // 5. REVENUE — use effective (chain-gated) token production
+    const rawIncome = (effectiveTokenP * globalResources.tokenMarketPrice * overallEfficiency * surgeMult);
     const netProfit = rawIncome - cityMaint;
 
-    globalResources.compute = cityCompP - cityCompC;
-    globalResources.data = cityDataP - cityDataC;
-    globalResources.totalTokensProduced = cityTokenP;
+    globalResources.compute = effectiveCompP - cityCompC;
+    globalResources.data = dataSurplus;
+    globalResources.totalTokensProduced = effectiveTokenP;
     globalResources.totalTokensDemanded = cityTokenC;
     
     globalResources.research += (cityResP * overallEfficiency) * dt;

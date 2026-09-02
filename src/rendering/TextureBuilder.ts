@@ -153,6 +153,95 @@ export class TextureBuilder {
         return tex;
     }
 
+    static generatePixelBuildingTexture(baseColor: number): THREE.CanvasTexture {
+        const canvas = document.createElement('canvas');
+        canvas.width = 256; canvas.height = 512;
+        const ctx = canvas.getContext('2d')!;
+
+        const r = (baseColor >> 16) & 0xff;
+        const g = (baseColor >> 8) & 0xff;
+        const b = baseColor & 0xff;
+        const hexColor = `rgb(${r},${g},${b})`;
+        const dimColor = `rgb(${Math.floor(r*0.15)},${Math.floor(g*0.15)},${Math.floor(b*0.15)})`;
+
+        // Dark base wall with subtle panel lines
+        const grad = ctx.createLinearGradient(0, 0, 256, 512);
+        grad.addColorStop(0, '#0d0d10');
+        grad.addColorStop(0.5, '#14141a');
+        grad.addColorStop(1, '#0d0d10');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, 256, 512);
+
+        // Concrete panel seams
+        ctx.strokeStyle = 'rgba(255,255,255,0.04)';
+        ctx.lineWidth = 1;
+        for (let y = 0; y <= 512; y += 64) {
+            ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(256, y); ctx.stroke();
+        }
+        for (let x = 0; x <= 256; x += 64) {
+            ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+        }
+
+        // Window grid - varied states (lit, dim, off)
+        const winW = 20, winH = 14, gapX = 22, gapY = 20;
+        const startX = 8, startY = 8;
+        for (let col = startX; col + winW < 256; col += gapX) {
+            for (let row = startY; row + winH < 512; row += gapY) {
+                const rng = Math.random();
+                if (rng > 0.55) {
+                    // Bright lit window (building's accent color)
+                    const winGrad = ctx.createLinearGradient(col, row, col + winW, row + winH);
+                    winGrad.addColorStop(0, `rgba(${r},${g},${b},0.9)`);
+                    winGrad.addColorStop(1, `rgba(${Math.min(255,r+60)},${Math.min(255,g+60)},${Math.min(255,b+60)},0.7)`);
+                    ctx.fillStyle = winGrad;
+                    ctx.shadowBlur = 8;
+                    ctx.shadowColor = hexColor;
+                    ctx.fillRect(col, row, winW, winH);
+                    ctx.shadowBlur = 0;
+                    // Reflection highlight
+                    ctx.fillStyle = 'rgba(255,255,255,0.2)';
+                    ctx.fillRect(col + 2, row + 2, winW - 4, 3);
+                } else if (rng > 0.25) {
+                    // Dim blue/neutral office light
+                    ctx.fillStyle = 'rgba(80,120,180,0.35)';
+                    ctx.fillRect(col, row, winW, winH);
+                } else {
+                    // Dark/off window
+                    ctx.fillStyle = 'rgba(5,5,8,0.9)';
+                    ctx.fillRect(col, row, winW, winH);
+                }
+            }
+        }
+
+        // Neon vertical accent stripes
+        ctx.shadowBlur = 12;
+        ctx.shadowColor = hexColor;
+        ctx.strokeStyle = hexColor;
+        ctx.lineWidth = 2;
+        [0, 64, 128, 192, 256].forEach(x => {
+            if (Math.random() > 0.4) {
+                ctx.globalAlpha = 0.6 + Math.random() * 0.4;
+                ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, 512); ctx.stroke();
+            }
+        });
+        ctx.globalAlpha = 1.0;
+        ctx.shadowBlur = 0;
+
+        // Rooftop equipment indicators (top 10%)
+        ctx.fillStyle = hexColor;
+        ctx.globalAlpha = 0.8;
+        for (let i = 0; i < 6; i++) {
+            const ex = Math.random() * 220 + 18;
+            ctx.fillRect(ex, 8, 6, 3);
+        }
+        ctx.globalAlpha = 1.0;
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        tex.anisotropy = 8;
+        return tex;
+    }
+
     static generateHologramTexture(): THREE.CanvasTexture {
         const canvas = document.createElement('canvas');
         canvas.width = 512; canvas.height = 512;
@@ -194,6 +283,65 @@ export class TextureBuilder {
         ctx.strokeStyle = '#222'; ctx.lineWidth = 2;
         for(let i=0; i<512; i+=64) { ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke(); ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke(); }
         return new THREE.CanvasTexture(canvas);
+    }
+
+    /**
+     * Soft cloud sheet for the sky layers.
+     *
+     * Layered value noise thresholded into billows, so the result has real
+     * shape and wispy edges instead of uniform haze. Alpha carries the cloud;
+     * RGB stays white so the material can be tinted by weather and sun colour.
+     * Tiles seamlessly — the layer scrolls forever on the wind.
+     */
+    static generateCloudTexture(seed = 0, coverage = 0.5, softness = 0.42): THREE.CanvasTexture {
+        const S = 512;
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = S;
+        const ctx = canvas.getContext('2d')!;
+        const img = ctx.createImageData(S, S);
+
+        // Hash lattice wrapped to `period` so opposite edges match exactly.
+        const hash = (ix: number, iy: number, period: number) => {
+            const x = ((ix % period) + period) % period;
+            const y = ((iy % period) + period) % period;
+            let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(seed + 1, 144665633);
+            h = Math.imul(h ^ (h >> 13), 1274126177);
+            return ((h ^ (h >> 16)) >>> 0) / 4294967295;
+        };
+        const smooth = (t: number) => t * t * (3 - 2 * t);
+        const noise = (x: number, y: number, period: number) => {
+            const ix = Math.floor(x), iy = Math.floor(y);
+            const fx = smooth(x - ix), fy = smooth(y - iy);
+            const a = hash(ix, iy, period), b = hash(ix + 1, iy, period);
+            const c = hash(ix, iy + 1, period), d = hash(ix + 1, iy + 1, period);
+            return (a * (1 - fx) + b * fx) * (1 - fy) + (c * (1 - fx) + d * fx) * fy;
+        };
+
+        for (let y = 0; y < S; y++) {
+            for (let x = 0; x < S; x++) {
+                // Five octaves, each on a lattice that divides S evenly so the
+                // whole stack tiles.
+                let v = 0, amp = 0.5, period = 4, norm = 0;
+                for (let o = 0; o < 5; o++) {
+                    v += noise((x / S) * period, (y / S) * period, period) * amp;
+                    norm += amp;
+                    amp *= 0.5;
+                    period *= 2;
+                }
+                v /= norm;
+
+                // Threshold into billows, then soften the edge.
+                const a = Math.max(0, Math.min(1, (v - (1 - coverage)) / softness));
+                const k = (y * S + x) * 4;
+                img.data[k] = 255; img.data[k + 1] = 255; img.data[k + 2] = 255;
+                img.data[k + 3] = Math.round(a * a * 255);   // squared → wispier edges
+            }
+        }
+        ctx.putImageData(img, 0, 0);
+
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+        return tex;
     }
 
     static generateGrassTexture() { return this.generateUrbanGroundTexture(); }
