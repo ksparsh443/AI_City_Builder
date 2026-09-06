@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { Sky } from 'three/addons/objects/Sky.js';
+import { IS_MOBILE } from '../util/Device';
+import { MobileControls } from '../ui/MobileControls';
+import { colourFor } from './MapLayers';
+import { InteriorGuide } from '../ui/InteriorGuide';
+import { takeLookDelta } from '../ui/TouchInput';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -50,8 +55,12 @@ const ROAD_LINES = ROAD_RANGE / RoadBuilder.GRID;
 const LANE_OFFSET = 7.5;
 /** Centre of the pavement, measured from the street centreline. */
 const SIDEWALK_OFFSET = RoadBuilder.ROAD_HALF + RoadBuilder.WALK / 2;
-const TRAFFIC_CARS = 260;
-const TRAFFIC_POLICE = 40;
+// Phones cannot carry the desktop crowd. Every population figure below is
+// scaled by the same factor so the city still reads as busy at ~40% density.
+const DENSITY = IS_MOBILE ? 0.4 : 1;
+const TRAFFIC_CARS = Math.round(260 * DENSITY);
+const TRAFFIC_POLICE = Math.round(40 * DENSITY);
+const CITIZENS = Math.round(600 * DENSITY);
 
 export enum CameraMode { Mayor, FirstPerson, ThirdPerson }
 
@@ -149,6 +158,12 @@ export class Renderer {
     
     private zoomDistance = 15;
     private targetZoomDistance = 15;
+    /** On-screen pad, only constructed on touch devices. */
+    public mobile: MobileControls | null = null;
+    /** "What can I do in here" panel, shown on entering any interior. */
+    private interiorGuide = new InteriorGuide();
+    private padCheckTimer = 0;
+    private padVisible = false;
     private labelPool: HTMLElement[] = [];
     
     public renderQuery = defineQuery([Position, Renderable]);
@@ -164,7 +179,7 @@ export class Renderer {
 
     // Post-processing
     private composer!: EffectComposer;
-    private bloomPass!: UnrealBloomPass;
+    private bloomPass: UnrealBloomPass | null = null;
 
     // Vehicle headlights
     private headlightL!: THREE.SpotLight;
@@ -252,11 +267,19 @@ export class Renderer {
         this.playerGroup.add(this.camera);
         this.scene.add(this.playerGroup);
         
-        this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, logarithmicDepthBuffer: true });
+        // Phones are fill-rate bound long before they are triangle bound, so the
+        // mobile budget spends its savings on resolution and shadow filtering
+        // rather than on cutting geometry.
+        this.renderer = new THREE.WebGLRenderer({
+            canvas,
+            antialias: !IS_MOBILE,
+            logarithmicDepthBuffer: true,
+            powerPreference: IS_MOBILE ? 'low-power' : 'high-performance',
+        });
         this.renderer.setSize(window.innerWidth, window.innerHeight);
-        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, IS_MOBILE ? 1.5 : 2));
         this.renderer.shadowMap.enabled = true;
-        this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        this.renderer.shadowMap.type = IS_MOBILE ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
         this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
         // Daylight exposure. The cycle drives this every frame; 1.5 as a start
         // value blew the midday frame out before updateSky() had run once.
@@ -363,6 +386,9 @@ export class Renderer {
         this.setupInterior();
         this.setupStreetLamps();
         this.setupInput();
+
+        // Touch devices get an on-screen pad; desktop is left exactly as it was.
+        if (IS_MOBILE) this.mobile = new MobileControls(canvas);
         this.setupLabels();
         this.setupSpeechBubbles();
 
@@ -388,13 +414,15 @@ export class Renderer {
         // ── Bloom post-processing ─────────────────────────────────────
         this.composer = new EffectComposer(this.renderer);
         this.composer.addPass(new RenderPass(this.scene, this.camera));
-        this.bloomPass = new UnrealBloomPass(
+        // Bloom is the single most expensive pass here; phones render straight
+        // through the composer without it.
+        if (!IS_MOBILE) this.bloomPass = new UnrealBloomPass(
             new THREE.Vector2(window.innerWidth, window.innerHeight),
             0.4,   // strength — subtle glow
             0.3,   // radius
             0.85   // threshold — only very bright emissives/lights bloom
         );
-        this.composer.addPass(this.bloomPass);
+        if (this.bloomPass) this.composer.addPass(this.bloomPass);
 
         // ── Vehicle headlights ────────────────────────────────────────
         this.headlightL = new THREE.SpotLight(0xffffff, 0, 150, Math.PI / 10, 0.35, 1.2);
@@ -419,9 +447,7 @@ export class Renderer {
         });
         
         window.addEventListener('wheel', (e) => {
-            if (this.cameraMode === CameraMode.ThirdPerson) {
-                this.targetZoomDistance = THREE.MathUtils.clamp(this.targetZoomDistance + e.deltaY * 0.01, 5, 40);
-            }
+            this.zoomBy(e.deltaY * 0.01);
         });
 
         // Pointer-lock mouse look — click canvas to capture, Escape to release
@@ -437,11 +463,9 @@ export class Renderer {
         });
         document.addEventListener('mousemove', (e) => {
             if (!this.isFPSMode || document.pointerLockElement !== canvas) return;
-            const s = 0.003 * (this.aim?.sensitivity ?? 1);
-            this.cameraYaw  -= e.movementX * s;
-            // Pitch now runs nearly pole to pole so you can aim at the heroes
+            // Pitch runs nearly pole to pole so you can aim at the heroes
             // overhead and down off the pier, in both camera modes.
-            this.cameraPitch = Math.max(-1.35, Math.min(1.35, this.cameraPitch + e.movementY * s));
+            this.applyLook(e.movementX, e.movementY);
         });
 
         canvas.addEventListener('mousedown', (e) => {
@@ -755,6 +779,28 @@ export class Renderer {
         this.scene.add(points);
         this.particles.push({ mesh: points, life: 1.0 });
         (points as any).velocities = velocities;
+    }
+
+    /** White spray thrown up where the player breaks the surface. */
+    private createSplashFX(pos: THREE.Vector3) {
+        const count = 34;
+        const geo = new THREE.BufferGeometry();
+        const positions = new Float32Array(count * 3);
+        const vels: THREE.Vector3[] = [];
+        for (let i = 0; i < count; i++) {
+            positions[i * 3] = pos.x; positions[i * 3 + 1] = pos.y; positions[i * 3 + 2] = pos.z;
+            const a = Math.random() * Math.PI * 2;
+            const r = 1.5 + Math.random() * 4.5;
+            vels.push(new THREE.Vector3(Math.cos(a) * r, 5 + Math.random() * 7, Math.sin(a) * r));
+        }
+        geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        const points = new THREE.Points(geo, new THREE.PointsMaterial({
+            color: 0xcfeeff, size: 0.55, transparent: true, opacity: 0.9,
+            blending: THREE.AdditiveBlending, depthWrite: false,
+        }));
+        this.scene.add(points);
+        this.particles.push({ mesh: points, life: 0.9 });
+        (points as any).velocities = vels;
     }
 
     private createExplosionFX(pos: THREE.Vector3) {
@@ -1242,6 +1288,9 @@ export class Renderer {
     private buildDistantSkyline() {
         const STYLES = 4;
         const DISTRICTS = 7;
+        // Not scaled by DENSITY: the far skyline is a handful of instanced draw
+        // calls covering very few pixels, and it is most of what makes the bay
+        // read as a real city. Thinning it costs the view and buys no frames.
         const PER_DISTRICT = 190;
 
         // Muted glass-and-concrete, not neon — distance desaturates everything,
@@ -1460,9 +1509,25 @@ export class Renderer {
     private buildCityInfill() {
         const BS = 125;
         const RANGE = WORLD.CITY_HALF - BS;
-        // Four corner lots per block, all inside the safe gap.
-        const LOTS: [number, number][] = [[28, 28], [28, 97], [97, 28], [97, 97]];
+        // Eight lots per block — the four corners plus a mid-lot on each edge.
+        // Four corners left the middle of every street frontage empty, which is
+        // what made the city read as a grid of pavilions instead of a city.
+        // 28 units in from the boundary clears the 19.5-unit road+pavement edge.
+        const LOTS: [number, number][] = [
+            [28, 28], [28, 97], [97, 28], [97, 97],
+            [62, 28], [62, 97], [28, 62], [97, 62],
+        ];
         const VARIANTS = 6;
+        /** Chance a lot is built on. Phones carry a thinner city. */
+        const FILL = IS_MOBILE ? 0.42 : 0.68;
+        /**
+         * Which interior a mid-rise opens into, by variant. Low-rise blocks are
+         * apartments; the taller ones are offices — so walking into two
+         * neighbouring buildings does not give you the same room twice.
+         */
+        const INFILL_KINDS: InteriorKind[] = ['apartment', 'apartment', 'office', 'office', 'office', 'apartment'];
+        /** Half-width of createMidRise, and where its canopy/door face sits. */
+        const MIDRISE_HALF = 6;
 
         // One instanced mesh per (floor count, style) so heights vary without
         // scaling — scaling is what wrecked the detail on the main towers.
@@ -1495,16 +1560,32 @@ export class Renderer {
             for (let bz = -RANGE; bz <= RANGE; bz += BS) {
                 if (Math.abs(bx) < 200 && Math.abs(bz) < 200) continue;   // keep the centre clear
                 for (const [ox, oz] of LOTS) {
-                    if (Math.random() > 0.55) continue;
+                    if (Math.random() > FILL) continue;
                     const v = Math.floor(Math.random() * VARIANTS);
                     const idx = counts[v];
                     if (idx >= CAP) continue;
-                    this.dummy.position.set(bx + ox, 0, bz + oz);
-                    this.dummy.rotation.set(0, Math.floor(Math.random() * 4) * (Math.PI / 2), 0);
+                    const x = bx + ox, z = bz + oz;
+                    // Face the door at the nearest street rather than at random,
+                    // so the entry marker always lands on a pavement.
+                    const rotY = this.doorFacing(ox, oz, BS);
+                    this.dummy.position.set(x, 0, z);
+                    this.dummy.rotation.set(0, rotY, 0);
                     this.dummy.scale.setScalar(1);        // never scaled — see above
                     this.dummy.updateMatrix();
                     meshes[v].setMatrixAt(idx, this.dummy.matrix);
                     counts[v] = idx + 1;
+
+                    // Every one of these is a real door. The marker sits just
+                    // off the canopy on the building's local +Z face, and draws
+                    // only from close range so a block is not a wall of columns.
+                    const door = new THREE.Vector3(0, 0, MIDRISE_HALF + 3.4)
+                        .applyAxisAngle(new THREE.Vector3(0, 1, 0), rotY);
+                    this.markers.add(
+                        new THREE.Vector3(x + door.x, 0, z + door.z),
+                        { kind: INFILL_KINDS[v] },
+                        INFILL_KINDS[v] === 'apartment' ? 'APARTMENTS' : 'OFFICES',
+                        'enter', 4.5, 70,
+                    );
                 }
             }
         }
@@ -1512,6 +1593,39 @@ export class Renderer {
         let total = 0;
         meshes.forEach((m, v) => { m.count = counts[v]; m.instanceMatrix.needsUpdate = true; total += counts[v]; });
         this.log(`${total} CITY BLOCKS BUILT OUT.`);
+    }
+
+    /**
+     * Rotation that turns a lot's door toward the nearest block edge, i.e. the
+     * street. Local +Z is the face carrying the canopy in `createMidRise`.
+     */
+    private doorFacing(ox: number, oz: number, blockSize: number): number {
+        const toEdge = [oz, blockSize - oz, ox, blockSize - ox];   // -Z, +Z, -X, +X
+        let side = 0;
+        for (let i = 1; i < 4; i++) if (toEdge[i] < toEdge[side]) side = i;
+        return [Math.PI, 0, -Math.PI / 2, Math.PI / 2][side];
+    }
+
+    /**
+     * Give a newly built structure a door.
+     *
+     * Player-placed buildings had no marker at all, so the only enterable
+     * things in the world were the house, the shops and the landmarks — you
+     * could build a data centre and never get inside it. GameEngine calls this
+     * as soon as a building is placed.
+     */
+    public registerBuildingEntrance(
+        type: BuildingType, x: number, z: number, label: string, drawRange = 200,
+    ) {
+        // Buildings are placed on the block centre; the marker goes on the
+        // south frontage, clear of the footprint.
+        const halfFootprint = (Renderer.BLDG_XZ[type] ?? 5) * 4;
+        const offset = Math.min(48, halfFootprint + 8);
+        this.markers.add(
+            new THREE.Vector3(x, 0, z + offset),
+            { kind: this.interiorKindFor(type) },
+            label.toUpperCase(), 'enter', 6, drawRange,
+        );
     }
 
     /** Which interior a given building type opens into. */
@@ -1808,7 +1922,7 @@ export class Renderer {
         this.femaleCitizenMesh = this.citizenMeshes[1].mesh;
 
         const counts = new Array(this.citizenMeshes.length).fill(0);
-        for (let i = 0; i < 600; i++) {
+        for (let i = 0; i < CITIZENS; i++) {
             const gender = Math.random() > 0.5 ? 'male' : 'female';
             const variant = Math.floor(Math.random() * VARIANTS);
             // mesh index: gender interleaved (male=even, female=odd)
@@ -1858,6 +1972,13 @@ export class Renderer {
                 case BuildingType.SingularityNexus: geo = BuildingBuilder.createSingularityNexus(); break;
                 case BuildingType.GunStore:       geo = BuildingBuilder.createPixelBuilding(3); break;
                 case BuildingType.Landmark:       geo = BuildingBuilder.createLandmark(); break;
+                case BuildingType.PowerPlant:     geo = BuildingBuilder.createPowerPlant(); break;
+                case BuildingType.SolarFarm:      geo = BuildingBuilder.createSolarFarm(); break;
+                case BuildingType.FusionPlant:    geo = BuildingBuilder.createFusionPlant(); break;
+                case BuildingType.Housing:        geo = BuildingBuilder.createHousing(); break;
+                case BuildingType.Arcology:       geo = BuildingBuilder.createArcology(); break;
+                case BuildingType.TransitHub:     geo = BuildingBuilder.createTransitHub(); break;
+                case BuildingType.AGICore:        geo = BuildingBuilder.createAGICore(); break;
                 default:                          geo = BuildingBuilder.createPixelBuilding();
             }
             const mat = new THREE.MeshStandardMaterial({
@@ -1896,6 +2017,10 @@ export class Renderer {
                 const step = this.house.doorstep;
                 this.playerController.setPosition(new THREE.Vector3(step.x, 4, step.z));
                 this.cameraYaw = 0;   // looking back at the front door
+                // Pointer lock does not exist on touch, and the crosshair is
+                // normally revealed by the pointerlockchange handler — so on
+                // mobile it has to be turned on explicitly.
+                if (this.mobile) this.aim?.setVisible(true);
                 this.switchWeapon(0); // default Pistol, sync HUD
                 const wHud = document.getElementById('weapon-hud');
                 if (wHud) wHud.style.display = 'block';
@@ -1908,6 +2033,56 @@ export class Renderer {
                     : 'POWER HARNESS ONLINE — X FLY · Z DASH · Y BEAM · U SMASH · N POUND · I SHIELD');
             }
         }
+    }
+
+    /**
+     * The touch pad is only useful when the player is actually in the world:
+     * not on the menus, and not under a full-screen panel, where its buttons
+     * would sit on top of the panel's own controls.
+     */
+    private static readonly BLOCKING_PANELS = [
+        'main-menu', 'character-setup', 'garage-overlay',
+        'phone-overlay', 'city-map-panel', 'controls-overlay',
+    ];
+
+    private touchPadShouldShow(): boolean {
+        if (!(window as any).__GAME_STARTED__) return false;
+        for (const id of Renderer.BLOCKING_PANELS) {
+            const el = document.getElementById(id);
+            if (el && getComputedStyle(el).display !== 'none') return false;
+        }
+        return true;
+    }
+
+    /**
+     * Spawn attackers on the player (Phase 15).
+     *
+     * The event system calls this when the player chooses to defend a facility
+     * personally, which is how combat earns its place in a city builder: it is
+     * one of the answers to an economic crisis, not a separate game.
+     */
+    public spawnHostileWave(count: number) {
+        const at = this.characterMesh?.position ?? new THREE.Vector3();
+        this.heroes?.spawnHostiles(count, at);
+        this.wantedLevel = Math.max(this.wantedLevel, 2);
+        this.notify(`⚠ ${count} HOSTILES INBOUND`);
+    }
+
+    /** Dolly the third-person camera. Shared by the mouse wheel and pinch-zoom. */
+    public zoomBy(delta: number) {
+        if (this.cameraMode !== CameraMode.ThirdPerson) return;
+        this.targetZoomDistance = THREE.MathUtils.clamp(this.targetZoomDistance + delta, 5, 40);
+    }
+
+    /**
+     * Turn the camera by a screen-space delta in pixels. Pointer-lock mouse look
+     * and the touch look surface both funnel through the same maths, so they
+     * cannot drift apart.
+     */
+    public applyLook(dx: number, dy: number, scale = 0.003) {
+        const s = scale * (this.aim?.sensitivity ?? 1);
+        this.cameraYaw -= dx * s;
+        this.cameraPitch = Math.max(-1.35, Math.min(1.35, this.cameraPitch + dy * s));
     }
 
     private setupInput() {
@@ -2023,6 +2198,7 @@ export class Renderer {
             // Free the interior's bodies — leaving them would pile up invisible
             // geometry in the physics world every time you walk into a shop.
             this.clearInterior();
+            this.interiorGuide.hide();
             this.log(`EXITED ${label}.`);
             return;
         }
@@ -2057,6 +2233,7 @@ export class Renderer {
         this.playerController.setPosition(new THREE.Vector3(spawn.x, spawn.y + Renderer.INTERIOR_Y, spawn.z));
         this.log(`ENTERED: ${this.currentInterior!.label}${floors > 1 ? ` — ${floors} FLOORS, TAKE THE STAIRS WEST` : ''} — [H] to exit`);
         this.notify(`🏢 ${this.currentInterior!.label}`);
+        this.interiorGuide.show(this.currentInterior!.label, kind, floors);
     }
 
     public getGridIntersection(mouse: THREE.Vector2): THREE.Vector3 | null {
@@ -2102,6 +2279,14 @@ export class Renderer {
     // Per-type XZ scale — geometry widths vary widely, these normalise footprints
     // to sensible fractions of the 125-unit city block.
     private static readonly BLDG_XZ: Partial<Record<BuildingType, number>> = {
+        // Phase 3/5/12/19 — footprints sized against the 125-unit city block.
+        [BuildingType.PowerPlant]:  4,
+        [BuildingType.SolarFarm]:   4,
+        [BuildingType.FusionPlant]: 4,
+        [BuildingType.Housing]:     4,
+        [BuildingType.Arcology]:    3,
+        [BuildingType.TransitHub]:  3,
+        [BuildingType.AGICore]:     3,
         [BuildingType.DataCenter]:       3,   // geo 40w → 120 w  (wide flat warehouse)
         [BuildingType.GPUCluster]:       5,   // geo 12w → 60 w
         [BuildingType.ResearchLab]:      5,   // geo  8w → 40 w  (capsule)
@@ -2275,6 +2460,25 @@ export class Renderer {
         this.frames++; const now = performance.now();
         if (now >= this.prevTime + 1000) { this.fps = Math.round((this.frames*1000)/(now-this.prevTime)); this.frames=0; this.prevTime=now; }
         const dt = Math.min(0.1, this.clock.getDelta());
+
+        // Touch look is accumulated by MobileControls between frames and spent
+        // here, so a fast swipe turns by its full distance rather than by
+        // whatever happened to land on the last event.
+        if (this.mobile) {
+            // getComputedStyle forces a layout read, so the panel check runs a
+            // few times a second rather than every frame.
+            this.padCheckTimer -= dt;
+            if (this.padCheckTimer <= 0) {
+                this.padCheckTimer = 0.25;
+                const show = this.touchPadShouldShow();
+                if (show !== this.padVisible) { this.padVisible = show; this.mobile.setVisible(show); }
+            }
+            if (this.isFPSMode) {
+                const look = takeLookDelta();
+                if (look.x || look.y) this.applyLook(look.x, look.y, 0.0042);
+            }
+        }
+
         if (this.physics) {
             // Rapier integrates at a fixed 1/60 internally. Calling step() once
             // per rendered frame therefore ran the simulation at whatever the
@@ -2548,9 +2752,26 @@ export class Renderer {
         // the beach turn into a swim exactly where the water gets deep.
         const groundY = terrainHeight(p.x, p.z);
         const depth = this.swimSurfaceY - groundY;
-        this.isSwimming = depth > 1.2 && p.y < this.swimSurfaceY + 1.0;
+
+        // Swimming now starts the moment the water reaches the player rather
+        // than once they are more than a metre deep — walking into the sea used
+        // to keep the ground gait until the shelf dropped away, which looked
+        // like strolling along the seabed. The two thresholds give the
+        // transition hysteresis so standing exactly at the waterline does not
+        // flicker between swim and walk every frame.
+        const feetUnder = p.y < this.swimSurfaceY - 0.25;
+        const enterDepth = this.isSwimming ? 0.3 : 0.7;
+        const wasSwimming = this.isSwimming;
+        this.isSwimming = feetUnder && depth > enterDepth;
 
         if (this.isSwimming && this.powers?.isFlying) this.isSwimming = false;
+
+        if (this.isSwimming && !wasSwimming) {
+            this.createSplashFX(new THREE.Vector3(p.x, this.swimSurfaceY, p.z));
+            this.log('IN THE WATER — SWIMMING. SPACE TO SURFACE, W TO CROSS.');
+        } else if (!this.isSwimming && wasSwimming) {
+            this.createSplashFX(new THREE.Vector3(p.x, this.swimSurfaceY, p.z));
+        }
 
         // Camera-level check drives the underwater grade.
         const camY = this.camera.getWorldPosition(new THREE.Vector3()).y;
@@ -2688,8 +2909,10 @@ export class Renderer {
 
         // Bloom is a neon-at-night effect. At noon it just fogs the whole frame,
         // so the threshold climbs and the strength drops as the sun comes up.
-        this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, 0.52 - day * 0.36, lk);
-        this.bloomPass.threshold = THREE.MathUtils.lerp(this.bloomPass.threshold, 0.72 + day * 0.24, lk);
+        if (this.bloomPass) {
+            this.bloomPass.strength = THREE.MathUtils.lerp(this.bloomPass.strength, 0.52 - day * 0.36, lk);
+            this.bloomPass.threshold = THREE.MathUtils.lerp(this.bloomPass.threshold, 0.72 + day * 0.24, lk);
+        }
 
         if (this.isInteriorMode) {
             this.renderer.toneMappingExposure = THREE.MathUtils.lerp(
@@ -3015,7 +3238,11 @@ export class Renderer {
                 const ents = this.renderQuery(w);
                 for (let i = 0; i < ents.length; i++) {
                     const eid = ents[i];
-                    fn(Position.x[eid], Position.z[eid], this.TYPE_COLORS[Renderable.type[eid]] ?? '#ffffff');
+                    // The active map layer decides the colour; 'normal' passes
+                    // the per-type palette through unchanged.
+                    const base = this.TYPE_COLORS[Renderable.type[eid]] ?? '#ffffff';
+                    fn(Position.x[eid], Position.z[eid],
+                       colourFor(this.worldMap.layer, eid, base));
                 }
             },
             forEachLandmark: (fn) => NeuralLandmarks.forEach(l => fn(l.pos.x, l.pos.z, l.name)),

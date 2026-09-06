@@ -1,4 +1,5 @@
 import { WORLD, terrainHeight, terrainColor, cheb, WORLD_PLACES } from '../world/WorldConfig';
+import { MAP_LAYERS, type MapLayer } from '../rendering/MapLayers';
 
 /** Everything the map needs to draw, supplied by the renderer on each redraw. */
 export interface MapContext {
@@ -22,6 +23,12 @@ export interface MapContext {
  */
 export class WorldMap {
     public isOpen = false;
+    /**
+     * Active data layer (Phase 13). The renderer reads this when it builds the
+     * map context, so switching a tab re-colours the same footprints.
+     */
+    public layer: MapLayer = 'normal';
+    private tabsEl: HTMLElement | null = null;
     public waypoint: { x: number; z: number } | null = null;
 
     private canvas: HTMLCanvasElement | null = null;
@@ -164,7 +171,43 @@ export class WorldMap {
 
     // ── Public API ───────────────────────────────────────────────────────────
 
+    /**
+     * Build the layer tab strip once, above the canvas. Kept in the DOM rather
+     * than drawn into the canvas so the tabs stay crisp and clickable.
+     */
+    private ensureTabs() {
+        if (this.tabsEl) return;
+        const panel = document.getElementById('city-map-panel');
+        if (!panel) return;
+
+        const bar = document.createElement('div');
+        bar.id = 'map-layers';
+        bar.innerHTML = MAP_LAYERS.map(l =>
+            `<button class="map-layer-tab${l.id === this.layer ? ' active' : ''}" data-layer="${l.id}">${l.label}</button>`
+        ).join('') + '<div id="map-legend"></div>';
+        panel.appendChild(bar);
+        this.tabsEl = bar;
+
+        bar.addEventListener('click', (e) => {
+            const btn = (e.target as HTMLElement).closest('[data-layer]') as HTMLElement | null;
+            if (!btn) return;
+            this.layer = btn.dataset.layer as MapLayer;
+            bar.querySelectorAll('.map-layer-tab').forEach(t =>
+                t.classList.toggle('active', (t as HTMLElement).dataset.layer === this.layer));
+            this.updateLegend();
+            this.redraw();
+        });
+        this.updateLegend();
+    }
+
+    private updateLegend() {
+        const el = document.getElementById('map-legend');
+        const spec = MAP_LAYERS.find(l => l.id === this.layer);
+        if (el && spec) el.textContent = spec.legend;
+    }
+
     public open(ctx: MapContext) {
+        this.ensureTabs();
         const panel = document.getElementById('city-map-panel');
         if (!panel || !this.ensureCanvas()) return;
         panel.style.display = 'flex';

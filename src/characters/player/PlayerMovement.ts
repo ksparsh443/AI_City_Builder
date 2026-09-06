@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
+import { touchInput } from '../../ui/TouchInput';
 
 /**
  * Movement modes the player can be in. Only one applies per frame, and they are
@@ -84,7 +85,10 @@ export class PlayerMovement {
         this.camera.getWorldDirection(camDir);
         camDir.y = 0;
         camDir.normalize();
-        const camRight = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), camDir);
+        // right = forward x up. Crossing the other way round pointed this
+        // vector at the player's LEFT, which is why A strafed right and D
+        // strafed left in every mode that uses it.
+        const camRight = new THREE.Vector3().crossVectors(camDir, new THREE.Vector3(0, 1, 0));
 
         // A dash overrides input entirely for its short duration.
         if (mode === 'dash') {
@@ -98,9 +102,9 @@ export class PlayerMovement {
         const isJetpack = renderer?.jetpackActive;
         const isDriving = renderer?.ridingCarId >= 0;
         const targetSpeed =
-            mode === 'flight' ? (this.moveState.sprint ? this.flightSpeed * 1.6 : this.flightSpeed)
+            mode === 'flight' ? ((this.moveState.sprint || touchInput.sprint) ? this.flightSpeed * 1.6 : this.flightSpeed)
             : mode === 'swim' ? this.swimSpeed
-            : this.moveState.sprint ? this.sprintSpeed
+            : (this.moveState.sprint || touchInput.sprint) ? this.sprintSpeed
             : isJetpack ? 40
             : isDriving ? 80
             : this.speed;
@@ -112,9 +116,19 @@ export class PlayerMovement {
         if (this.moveState.left) { inputDir.sub(camRight); moving = true; }
         if (this.moveState.right) { inputDir.add(camRight); moving = true; }
 
+        // The touch stick is analog, so it contributes a scaled vector rather
+        // than a unit step, and its magnitude also sets the speed.
+        let analog = 1;
+        if (touchInput.active) {
+            inputDir.addScaledVector(camDir, touchInput.moveY);
+            inputDir.addScaledVector(camRight, touchInput.moveX);
+            analog = Math.min(1, Math.hypot(touchInput.moveX, touchInput.moveY));
+            if (analog > 0.05) moving = true;
+        }
+
         if (moving) {
             inputDir.normalize();
-            const targetVel = inputDir.multiplyScalar(targetSpeed);
+            const targetVel = inputDir.multiplyScalar(targetSpeed * analog);
             this.currentVelocity.lerp(targetVel, this.acceleration * dt / targetSpeed);
         } else {
             // Flight and water both coast much longer than running does.
@@ -128,7 +142,11 @@ export class PlayerMovement {
         const vy = this.verticalVelocity(mode, renderer, isJetpack);
         this.body.setLinvel({ x: this.currentVelocity.x, y: vy, z: this.currentVelocity.z }, true);
 
-        return { isMoving: moving, isSprinting: this.moveState.sprint, velocity: this.currentVelocity };
+        return {
+            isMoving: moving,
+            isSprinting: this.moveState.sprint || touchInput.sprint,
+            velocity: this.currentVelocity,
+        };
     }
 
     /** Vertical component, which is where the movement modes really differ. */

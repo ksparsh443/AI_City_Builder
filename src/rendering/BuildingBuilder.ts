@@ -9,6 +9,126 @@ function merge(geos: THREE.BufferGeometry[]): THREE.BufferGeometry {
 
 export class BuildingBuilder {
 
+
+    // ── Phase 3/5/12/19 buildings ────────────────────────────────────
+    // These follow the same conventions as the originals: geometry sits on
+    // y=0, roughly 10-14 units wide, and is scaled per-type by Renderer.BLDG_XZ.
+
+    /** Gas plant — turbine hall, twin stacks, cooling tower. */
+    static createPowerPlant(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const hall = new THREE.BoxGeometry(14, 7, 10); hall.translate(0, 3.5, 0); g.push(hall);
+        for (const x of [-3.5, 3.5]) {
+            const stack = new THREE.CylinderGeometry(1.3, 1.7, 20, 12);
+            stack.translate(x, 10, -3); g.push(stack);
+            const cap = new THREE.CylinderGeometry(1.6, 1.3, 1.2, 12);
+            cap.translate(x, 20.4, -3); g.push(cap);
+        }
+        // Hyperboloid cooling tower, approximated with a wide cone frustum.
+        const tower = new THREE.CylinderGeometry(3.6, 4.6, 13, 16, 1, true);
+        tower.translate(5, 6.5, 5); g.push(tower);
+        const turbine = new THREE.BoxGeometry(4, 2, 4); turbine.translate(-5, 8, 4); g.push(turbine);
+        return merge(g);
+    }
+
+    /** Solar array — tilted panel ranks on a low plinth, with an inverter shed. */
+    static createSolarFarm(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const pad = new THREE.BoxGeometry(16, 0.5, 16); pad.translate(0, 0.25, 0); g.push(pad);
+        for (let row = -6; row <= 6; row += 3) {
+            const panel = new THREE.BoxGeometry(14, 0.25, 2.4);
+            panel.rotateX(-Math.PI / 7);
+            panel.translate(0, 1.9, row); g.push(panel);
+            for (const x of [-5, 0, 5]) {
+                const leg = new THREE.BoxGeometry(0.3, 1.6, 0.3);
+                leg.translate(x, 0.9, row); g.push(leg);
+            }
+        }
+        const shed = new THREE.BoxGeometry(3, 2.6, 3); shed.translate(7, 1.3, -7); g.push(shed);
+        return merge(g);
+    }
+
+    /** Fusion reactor — containment torus in a domed hall. */
+    static createFusionPlant(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const base = new THREE.CylinderGeometry(9, 10, 5, 24); base.translate(0, 2.5, 0); g.push(base);
+        const dome = new THREE.SphereGeometry(8, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+        dome.translate(0, 5, 0); g.push(dome);
+        const torus = new THREE.TorusGeometry(5, 1.3, 10, 24);
+        torus.rotateX(Math.PI / 2); torus.translate(0, 8, 0); g.push(torus);
+        for (let i = 0; i < 6; i++) {
+            const a = (i / 6) * Math.PI * 2;
+            const coil = new THREE.BoxGeometry(1, 5, 1);
+            coil.translate(Math.cos(a) * 7.4, 4, Math.sin(a) * 7.4); g.push(coil);
+        }
+        return merge(g);
+    }
+
+    /** Residential block — balconied slab with a stair core. */
+    static createHousing(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const slab = new THREE.BoxGeometry(12, 26, 9); slab.translate(0, 13, 0); g.push(slab);
+        const core = new THREE.BoxGeometry(3.5, 30, 3.5); core.translate(-7, 15, 0); g.push(core);
+        // Balcony bands read as floors from street level.
+        for (let y = 4; y < 26; y += 3.2) {
+            const band = new THREE.BoxGeometry(12.8, 0.4, 9.8); band.translate(0, y, 0); g.push(band);
+        }
+        const roof = new THREE.BoxGeometry(9, 1.4, 6); roof.translate(0, 26.7, 0); g.push(roof);
+        const tank = new THREE.CylinderGeometry(1.2, 1.2, 2.4, 10); tank.translate(3, 28.6, 0); g.push(tank);
+        return merge(g);
+    }
+
+    /** Arcology — a stepped megastructure with a planted terrace on each tier. */
+    static createArcology(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const tiers = 5;
+        for (let i = 0; i < tiers; i++) {
+            const w = 20 - i * 3.2;
+            const h = 11;
+            const body = new THREE.CylinderGeometry(w * 0.62, w * 0.72, h, 8);
+            body.translate(0, 5.5 + i * h, 0); g.push(body);
+            // Terrace lip, which is what makes it read as inhabited rather than solid.
+            const lip = new THREE.CylinderGeometry(w * 0.74, w * 0.74, 0.7, 8);
+            lip.translate(0, i * h + 11, 0); g.push(lip);
+        }
+        const spire = new THREE.ConeGeometry(2.2, 12, 8); spire.translate(0, 61, 0); g.push(spire);
+        return merge(g);
+    }
+
+    /** Transit hub — vaulted concourse over a platform deck. */
+    static createTransitHub(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const deck = new THREE.BoxGeometry(20, 1.5, 12); deck.translate(0, 0.75, 0); g.push(deck);
+        const vault = new THREE.CylinderGeometry(6, 6, 18, 16, 1, false, 0, Math.PI);
+        vault.rotateZ(Math.PI / 2); vault.rotateY(Math.PI / 2);
+        vault.translate(0, 6, 0); g.push(vault);
+        for (const x of [-8, 0, 8]) {
+            const col = new THREE.BoxGeometry(1, 6, 1); col.translate(x, 3, -5.5); g.push(col);
+            const col2 = new THREE.BoxGeometry(1, 6, 1); col2.translate(x, 3, 5.5); g.push(col2);
+        }
+        const sign = new THREE.BoxGeometry(10, 2, 0.4); sign.translate(0, 12.5, 0); g.push(sign);
+        return merge(g);
+    }
+
+    /** AGI Core — a monolith inside a ring of pylons. */
+    static createAGICore(): THREE.BufferGeometry {
+        const g: THREE.BufferGeometry[] = [];
+        const plinth = new THREE.CylinderGeometry(14, 16, 4, 32); plinth.translate(0, 2, 0); g.push(plinth);
+        const monolith = new THREE.BoxGeometry(7, 52, 7); monolith.translate(0, 30, 0); g.push(monolith);
+        // Counter-rotating rings, frozen as geometry.
+        for (const [r, y, tilt] of [[11, 22, 0], [9, 34, Math.PI / 5], [7, 46, -Math.PI / 6]] as const) {
+            const ring = new THREE.TorusGeometry(r, 0.7, 8, 32);
+            ring.rotateX(Math.PI / 2 + tilt); ring.translate(0, y, 0); g.push(ring);
+        }
+        for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2;
+            const pylon = new THREE.ConeGeometry(1.1, 14, 6);
+            pylon.translate(Math.cos(a) * 13, 11, Math.sin(a) * 13); g.push(pylon);
+        }
+        const apex = new THREE.OctahedronGeometry(3.4); apex.translate(0, 59, 0); g.push(apex);
+        return merge(g);
+    }
+
     /** Small commercial office block — stepped façade with setbacks */
     static createSmallModel(): THREE.BufferGeometry {
         const g: THREE.BufferGeometry[] = [];

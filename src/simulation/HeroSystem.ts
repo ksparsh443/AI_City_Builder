@@ -105,6 +105,36 @@ export class HeroSystem {
         });
     }
 
+    /**
+     * Drop a wave of villains near a point (Phase 15).
+     *
+     * Used by the cyberattack event: choosing to defend the facility yourself
+     * spawns real, killable attackers at the player rather than resolving the
+     * crisis with a dice roll. They are drawn from the existing villain roster,
+     * so they behave exactly like the ones already in the world.
+     */
+    public spawnHostiles(count: number, near: THREE.Vector3) {
+        const villains = HERO_ROSTER.filter(p => p.villain);
+        if (!villains.length) return;
+
+        for (let i = 0; i < count; i++) {
+            const profile = villains[i % villains.length];
+            this.spawn(profile);
+            const agent = this.agents[this.agents.length - 1];
+            // Ring them around the player so the fight starts immediately
+            // instead of after a two-minute walk across the city.
+            const angle = (i / count) * Math.PI * 2;
+            const radius = 55 + Math.random() * 45;
+            agent.pos.set(
+                near.x + Math.cos(angle) * radius,
+                profile.flyHeight,
+                near.z + Math.sin(angle) * radius);
+            agent.patrolPoint.set(near.x, 0, near.z);
+            agent.state = 'patrol';
+        }
+        this.onEvent(`${count} HOSTILES INBOUND — DEFEND THE FACILITY`);
+    }
+
     private randomPatrolPoint(): THREE.Vector3 {
         const r = WORLD.CITY_HALF * 0.85;
         return new THREE.Vector3((Math.random() - 0.5) * 2 * r, 0, (Math.random() - 0.5) * 2 * r);

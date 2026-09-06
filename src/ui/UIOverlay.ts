@@ -3,12 +3,20 @@ import { BuildingType, BuildingConfigs } from '../buildings/BuildingTypes';
 import { EconomyNode, Renderable } from '../entities/Components';
 import { LLMAdvisor } from '../simulation/LLMAdvisor';
 import { PhoneUI } from './PhoneUI';
+import { HudMain } from './HudMain';
+import { unlockedBuildings } from '../simulation/ResearchTree';
+import { gridStatus } from '../simulation/EnergySystem';
+import { trafficStatus } from '../simulation/TrafficSystem';
+import { BuildingConfigs as Configs } from '../buildings/BuildingTypes';
+import { archetypeSpec } from '../simulation/Archetypes';
+import type { Archetype } from '../simulation/state/CityState';
 
 export class UIOverlay {
     private domElements: Record<string, HTMLElement | null> = {};
     private liveFeed: HTMLElement | null;
     private notificationBox: HTMLElement | null;
     public advisor: LLMAdvisor;
+    public hud!: HudMain;
     public onBuildingSelected?: (type: BuildingType) => void;
     public onStartSimulation?: (charName: string, charColor: number, accessory: number, suitIndex: number) => void;
     public audioEnabled: boolean = false;
@@ -65,6 +73,9 @@ export class UIOverlay {
         this.phone = new PhoneUI();
         (window as any).__GAME_UI__ = this;
         (window as any).__PHONE__ = this.phone;
+        // The main HUD owns the panels, so it has to exist before anything
+        // tries to open one.
+        this.hud = new HudMain();
         this.advisor = new LLMAdvisor();
     }
 
@@ -412,6 +423,15 @@ export class UIOverlay {
             const accessoryVal = accessorySelect ? parseInt(accessorySelect.value, 10) : 0;
             const suitSelect = document.getElementById('char-suit') as HTMLSelectElement;
             const suitVal = suitSelect ? parseInt(suitSelect.value, 10) : 0;
+
+            // Phase 20 — the doctrine is set before the first tick, because it
+            // changes starting funds and every production multiplier.
+            const archSelect = document.getElementById('char-archetype') as HTMLSelectElement;
+            const arch = (archSelect?.value ?? 'corporate') as Archetype;
+            globalResources.archetype = arch;
+            globalResources.revenue = archetypeSpec(arch).startingFunds;
+            this.logFeed(`DOCTRINE SET: ${archetypeSpec(arch).name} — ${archetypeSpec(arch).tagline}`);
+
             if (modal) { modal.style.opacity = '0'; setTimeout(() => { modal.style.display = 'none'; modal.style.opacity = '1'; }, 500); }
             if (this.onStartSimulation) this.onStartSimulation(this.playerName, selectedColor, accessoryVal, suitVal);
             setTimeout(() => this.showTutorial(), 1500);
@@ -444,17 +464,35 @@ export class UIOverlay {
         }));
     }
 
+    /**
+     * Grey out build buttons for anything not yet researched (Phase 7).
+     *
+     * The button stays visible so the player can see what is coming and what
+     * unlocks it, rather than having the menu silently grow.
+     */
+    private refreshBuildMenuLocks() {
+        const unlocked = unlockedBuildings(globalResources);
+        document.querySelectorAll<HTMLElement>('.build-btn[data-type]').forEach(btn => {
+            const typeName = btn.getAttribute('data-type');
+            const typeEnum = (BuildingType as any)[typeName!] as BuildingType;
+            const config = Configs[typeEnum];
+            if (!config?.requiresTech) return;
+
+            const ok = globalResources.unlockedTech.includes(config.requiresTech)
+                || unlocked.has(typeEnum);
+            btn.classList.toggle('tech-locked', !ok);
+            btn.title = ok
+                ? `$${config.cost.toLocaleString()} | ${config.description}`
+                : `LOCKED — research ${config.requiresTech.toUpperCase()}`;
+        });
+    }
+
     public update(renderer: any, selectedEid: number | null) {
-        // --- MISSION LOGIC ---
-        if (this.currentMissionIdx < this.missions.length - 1) {
-            if (this.missions[this.currentMissionIdx].check()) {
-                this.currentMissionIdx++;
-                this.playSFX('success');
-                this.showNotification("OBJECTIVE COMPLETE");
-                this.logFeed(`<span style="color: #f1c40f;">NEW MISSION:</span> ${this.missions[this.currentMissionIdx].desc}`);
-            }
-        }
-        if (this.domElements.mission) this.domElements.mission.innerText = this.missions[this.currentMissionIdx].desc;
+        // Objectives, resources and the alert strip all live in HudMain now —
+        // the old hard-coded mission array here disagreed with the advisor's
+        // and paid nothing, so MissionSystem replaced both.
+        this.hud.update();
+        this.refreshBuildMenuLocks();
 
         // --- STATS UPDATE ---
         const formatNum = (num: number) => Math.floor(num).toLocaleString();
@@ -511,22 +549,30 @@ export class UIOverlay {
         const infoEl = document.getElementById('node-stats');
         if (infoEl) {
             if (selectedEid !== null) {
+                // The full input-output breakdown lives in the inspector panel.
+                this.hud.inspector.select(selectedEid);
                 const type = Renderable.type[selectedEid] as BuildingType; const config = BuildingConfigs[type];
-                if (config) {
-                    infoEl.innerHTML = `
-                        <div style="color: #3498db; font-weight: bold; margin-bottom: 5px;">${config.name.toUpperCase()}</div>
-                        Production: <span style="color: #2ecc71;">${formatNum(EconomyNode.tokenProducer[selectedEid])} T/s</span><br>
-                        Level: <span style="color: #f1c40f;">${EconomyNode.level[selectedEid]}</span>
-                        <button class="build-btn" style="width: 100%; margin-top: 10px; font-size: 10px;" onclick="window.__GAME_ENGINE__.upgradeEntity(${selectedEid})">UPGRADE</button>
-                    `;
-                }
-            } else {
-                const mode = renderer.isFPSMode ? (renderer.ridingCarId >= 0 ? "DRIVING" : (renderer.ridingBikeId >= 0 ? "BIKE" : (renderer.jetpackActive ? "JETPACK" : "WALKING"))) : "OVERVIEW";
                 infoEl.innerHTML = `
-                    <b>CURRENT MODE</b><br>
-                    Status: <span style="color: #00ffff;">${mode}</span><br>
+                    <div style="color:#3498db; font-weight:bold;">${config?.name.toUpperCase() ?? 'STRUCTURE'}</div>
+                    <div style="font-size:10px; opacity:0.7;">Details in the inspector panel &rarr;</div>`;
+            } else {
+                this.hud.inspector.select(null);
+                const mode = renderer.isFPSMode ? (renderer.ridingCarId >= 0 ? "DRIVING" : (renderer.ridingBikeId >= 0 ? "BIKE" : (renderer.jetpackActive ? "JETPACK" : "WALKING"))) : "OVERVIEW";
+                const grid = gridStatus(globalResources);
+                const traffic = trafficStatus(globalResources);
+                // These two used to be the literal strings "Optimal" and "45%".
+                infoEl.innerHTML = `
+                    <b>CITY INFRASTRUCTURE</b><br>
+                    Traffic: <span style="color:${traffic.color};">${traffic.label}</span>
+                        <span style="opacity:0.6;">(${Math.round(globalResources.congestion * 100)}% congested)</span><br>
+                    Power Grid: <span style="color:${grid.color};">${grid.label}</span>
+                        <span style="opacity:0.6;">(${Math.round(globalResources.gridLoad * 100)}% load)</span><br>
+                    Employment: <span style="color:#2ecc71;">${globalResources.workforce > 0
+                        ? Math.round((globalResources.employed / globalResources.workforce) * 100) : 0}%</span><br>
+                    Renewables: <span style="color:#26a69a;">${Math.round(globalResources.renewableShare * 100)}%</span><br>
+                    <hr style="border-color:rgba(255,255,255,0.1); margin:6px 0;">
+                    Status: <span style="color: #00ffff;">${mode}</span> ·
                     Time: <span style="color: #f1c40f;">${Math.floor(renderer.timeOfDay)}:00</span>
-                    <div style="margin-top: 5px; font-size: 10px; opacity: 0.7;">[L] Toggle Light/Dark Cycle</div>
                 `;
             }
         }

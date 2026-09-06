@@ -87,6 +87,17 @@ export class LandManager {
         }
     }
 
+    /**
+     * Set ownership directly, bypassing the funds check.
+     *
+     * Only the save system uses this: on load the parcels were already paid
+     * for, and charging for them again would bankrupt the restored city.
+     */
+    public forceOwn(id: string, owner: string) {
+        const parcel = this.parcels.get(id);
+        if (parcel) parcel.owner = owner;
+    }
+
     public removeBuilding(id: string) {
         const parcel = this.parcels.get(id);
         if (parcel) {

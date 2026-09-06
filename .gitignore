@@ -19,3 +19,6 @@ yarn-error.log*
 
 # Claude Code local agent config
 .claude/
+
+# Scratch simulation harness (headless economy tests)
+simtest-tmp/

@@ -1,9 +1,22 @@
 import * as THREE from 'three';
-import { createWorld, addEntity, addComponent } from 'bitecs';
+import { createWorld, addEntity, addComponent, removeEntity } from 'bitecs';
 import { Renderer } from '../rendering/Renderer';
 import { Position, Renderable, EconomyNode, DataPipeline, VisualSettings } from '../entities/Components';
 import { BuildingType, BuildingConfigs, NeuralLandmarks } from '../buildings/BuildingTypes';
 import { economySystem, globalResources } from '../simulation/EconomySystem';
+import { missionSystem } from '../simulation/MissionSystem';
+import { eventSystem } from '../simulation/EventSystem';
+import { endgameSystem } from '../simulation/Endgame';
+import { techEffects, unlockedBuildings } from '../simulation/ResearchTree';
+import { modifiersFor } from '../simulation/Archetypes';
+import { fleetEffects } from '../simulation/VehicleFleet';
+import { recordFurniture } from '../simulation/Interiors';
+import { upgradeCost, outputAtLevel, upkeepAtLevel, LEVEL_CURVE } from '../buildings/BuildingTypes';
+import {
+    autosaveTick, loadGame, saveGame, hasSave,
+    type SavedBuilding, type SavedParcel, type SavedPlayer,
+    type RestoreTarget, type SaveSource,
+} from '../simulation/SaveSystem';
 import { LandManager } from '../simulation/LandManager';
 import { UIOverlay } from '../ui/UIOverlay';
 import { BuildingBuilder } from '../rendering/BuildingBuilder';
@@ -49,6 +62,13 @@ export class GameEngine {
                 await this.renderer.initPhysics();
                 this.renderer.deployCharacter(charColor, accessory, suitIndex);
                 (window as any).__GAME_STARTED__ = true;
+
+                this.playerProfile = { name: charName, color: charColor, accessory, suitIndex };
+                // A stored city takes precedence over the fresh one we just
+                // built — the player expects to come back to their own run.
+                if (hasSave() && loadGame(this.restoreTarget)) {
+                    this.ui.logFeed('PREVIOUS CITY RESTORED FROM LOCAL SAVE.');
+                }
                 this.ui.logFeed("PHYSICS ENGINE ONLINE. CLICK CANVAS TO LOCK CAMERA.");
 
                 // Focus on canvas
@@ -71,6 +91,12 @@ export class GameEngine {
         this.spawnLandmarks();
         this.spawnProceduralCity();
         this.setupPlacementInput();
+
+        // Closing the tab must not lose the run. `pagehide` fires in cases
+        // `beforeunload` does not, notably mobile Safari backgrounding.
+        const persist = () => { if ((window as any).__GAME_STARTED__) saveGame(this.saveSource, true); };
+        window.addEventListener('beforeunload', persist);
+        window.addEventListener('pagehide', persist);
     }
 
     public toggleMarketGrid() {
@@ -168,6 +194,7 @@ export class GameEngine {
             [BuildingType.AgentHub]:         [1.5, 3.5],
         };
         const types = Object.keys(scaleRanges).map(Number);
+        let baselineHousing = 0;
 
         for (let x = -range; x < range; x += this.blockSize) {
             for (let z = -range; z < range; z += this.blockSize) {
@@ -187,10 +214,40 @@ export class GameEngine {
                     addComponent(this.world, VisualSettings, eid);
                     VisualSettings.scaleY[eid] = minS + Math.random() * (maxS - minS);
                     VisualSettings.color[eid] = BuildingConfigs[type].color;
+
+                    // The city already existed before the player arrived. These
+                    // towers house and employ people and draw power, but they
+                    // produce no AI resources — that is the player's job. Their
+                    // grid is sized 1.6x their own draw, so the run opens with
+                    // real headroom instead of an immediate blackout.
+                    addComponent(this.world, EconomyNode, eid);
+                    const homes = 30 + Math.floor(Math.random() * 45);
+                    const draw = 5 + Math.random() * 5;
+                    EconomyNode.housing[eid] = homes;
+                    EconomyNode.jobs[eid] = Math.floor(homes * 0.55);
+                    // Residents are already counted per capita by TrafficSystem;
+                    // charging their tower for the same trips double-counts them.
+                    EconomyNode.traffic[eid] = 0;
+                    EconomyNode.energyConsumer[eid] = draw;
+                    EconomyNode.energyProducer[eid] = draw * 1.6;
+                    EconomyNode.maintenanceCost[eid] = 0;
+                    EconomyNode.level[eid] = 1;
+                    EconomyNode.online[eid] = 1;
+                    baselineHousing += homes;
+
+                    // A door on every procedural tower, not just on the ones
+                    // the player put up. Short draw range so a downtown block
+                    // does not turn into a field of yellow columns.
+                    this.renderer.registerBuildingEntrance(
+                        type, Position.x[eid], Position.z[eid], BuildingConfigs[type].name, 90);
                 }
             }
         }
-        this.ui.logFeed("NEURAL GRID SYNCED.");
+        // Seed the city already partly occupied. Starting from zero would make
+        // the population system look broken for the first minute while
+        // migration filled empty towers.
+        globalResources.population = Math.floor(baselineHousing * 0.62);
+        this.ui.logFeed(`NEURAL GRID SYNCED. POPULATION ${Math.floor(globalResources.population).toLocaleString()}.`);
     }
 
     private spawnLandmarks() {
@@ -241,8 +298,11 @@ export class GameEngine {
             if (t.closest('#city-map-panel')) return;
             if (t.closest('#tutorial-panel')) return;
             // The marker ENTER button sits over the canvas; without this a
-            // click on it also fired the weapon underneath.
+            // click on it also fired the weapon underneath. The interior guide
+            // and the touch pad are over the canvas for the same reason.
             if (t.closest('#marker-enter-btn')) return;
+            if (t.closest('#interior-guide')) return;
+            if (t.closest('#mobile-controls')) return;
 
             if (this.renderer.isInteriorMode) {
                 if (this.selectedFurniture) {
@@ -272,9 +332,17 @@ export class GameEngine {
                             if (this.marketGridVisible) this.refreshMarketGrid();
                         } else { this.ui.showNotification(`INSUFFICIENT FUNDS ($${landCost.toLocaleString()} NEEDED)`, true); }
                     } else if (parcel.isOwnedBy('Architect-01') && parcel.canBuild()) {
-                        if (globalResources.revenue >= config.cost) {
-                            globalResources.revenue -= config.cost;
+                        // Research and archetype both discount construction.
+                        const buildCost = Math.floor(config.cost
+                            * techEffects(globalResources).buildCostMult
+                            * modifiersFor(globalResources).buildCostMult);
+                        if (config.requiresTech && !globalResources.unlockedTech.includes(config.requiresTech)) {
+                            this.ui.showNotification(
+                                `LOCKED — RESEARCH ${config.requiresTech.toUpperCase()} FIRST`, true);
+                        } else if (globalResources.revenue >= buildCost) {
+                            globalResources.revenue -= buildCost;
                             const eid = this.spawnBuilding(this.selectedBuildingToPlace, px, pz);
+                            this.playerBuiltEids.add(eid);
                             this.landManager.placeBuilding(parcel.id, eid);
                             this.ui.playSFX('build');
                             this.ui.showNotification(`ESTABLISHED: ${config.name}`);
@@ -313,22 +381,73 @@ export class GameEngine {
         mesh.position.copy(pos);
         if (type === 'Plant') mesh.position.y += 2; else if (type === 'Block') mesh.position.y += 1; else if (['Sofa', 'Bed', 'Desk'].includes(type)) mesh.position.y += 0.75;
         this.renderer.interiorGroup.add(mesh);
-        this.ui.logFeed(`PLACED ${type.toUpperCase()} IN PENTHOUSE.`);
+        // Phase 17 — furnishing grants a small, capped city-wide bonus, so the
+        // interior system connects to the economy without becoming a grind.
+        this.ui.logFeed(recordFurniture(globalResources, type));
     }
 
+    /**
+     * Upgrade a building (Phase 6).
+     *
+     * Output climbs faster than upkeep in isolation, but upkeep climbs fast
+     * enough that a city which upgrades without adding generation browns out.
+     * Every stat is recomputed from the base config rather than multiplied in
+     * place, so repeated upgrades cannot drift from the curve.
+     */
     public upgradeEntity(eid: number) {
-        if (!EconomyNode.level[eid]) return;
-        const config = BuildingConfigs[Renderable.type[eid]];
-        const cost = Math.floor(config.cost * 0.8);
-        if (globalResources.revenue >= cost) {
-            globalResources.revenue -= cost;
-            EconomyNode.level[eid]++;
-            EconomyNode.tokenProducer[eid] *= 1.5;
-            EconomyNode.maintenanceCost[eid] *= 1.2; // Upgrades also increase maintenance
-            if (VisualSettings.scaleY[eid]) VisualSettings.scaleY[eid] *= 1.2;
-            this.ui.playSFX('upgrade');
-            this.ui.showNotification(`${config.name} UPGRADED TO LVL ${EconomyNode.level[eid]}`);
-        } else { this.ui.showNotification("INSUFFICIENT FUNDS", true); }
+        const type = Renderable.type[eid] as BuildingType;
+        const config = BuildingConfigs[type];
+        if (!config || !EconomyNode.level[eid]) return;
+
+        const level = EconomyNode.level[eid];
+        if (level >= config.maxLevel) {
+            this.ui.showNotification(`${config.name.toUpperCase()} IS AT MAX LEVEL`, true);
+            return;
+        }
+
+        const cost = upgradeCost(config.cost, level);
+        if (globalResources.revenue < cost) {
+            this.ui.showNotification(`NEED $${cost.toLocaleString()} TO UPGRADE`, true);
+            return;
+        }
+
+        globalResources.revenue -= cost;
+        const next = level + 1;
+        EconomyNode.level[eid] = next;
+        this.applyLevelStats(eid, type, next);
+
+        if (VisualSettings.scaleY[eid]) VisualSettings.scaleY[eid] *= LEVEL_CURVE.SCALE;
+        this.ui.playSFX('upgrade');
+        this.ui.showNotification(`${config.name.toUpperCase()} → LEVEL ${next}`);
+        this.ui.logFeed(
+            `UPGRADED ${config.name.toUpperCase()} TO L${next} — output x${outputAtLevel(next).toFixed(1)}, ` +
+            `draw x${upkeepAtLevel(next).toFixed(1)}`);
+    }
+
+    /** Recompute every level-scaled stat from the base config. */
+    private applyLevelStats(eid: number, type: BuildingType, level: number) {
+        const c = BuildingConfigs[type];
+        if (!c) return;
+        const out = outputAtLevel(level);
+        const up = upkeepAtLevel(level);
+
+        EconomyNode.tokenProducer[eid] = c.tokensP * out;
+        EconomyNode.computeProducer[eid] = c.compP * out;
+        EconomyNode.dataProducer[eid] = c.dataP * out;
+        EconomyNode.researchProducer[eid] = c.resP * out;
+        EconomyNode.energyProducer[eid] = c.energyP * out;
+        EconomyNode.housing[eid] = c.housing * out;
+        EconomyNode.agentSlots[eid] = Math.floor(c.agentSlots * out);
+        EconomyNode.roadCapacity[eid] = c.roadCapacity * out;
+
+        EconomyNode.tokenConsumer[eid] = c.tokensC * up;
+        EconomyNode.computeConsumer[eid] = c.compC * up;
+        EconomyNode.dataConsumer[eid] = c.dataC * up;
+        EconomyNode.energyConsumer[eid] = c.energyC * up;
+        EconomyNode.maintenanceCost[eid] = c.maintenance * up;
+        // Jobs and traffic scale with the building, but more gently than output.
+        EconomyNode.jobs[eid] = c.jobs * Math.pow(1.35, level - 1);
+        EconomyNode.traffic[eid] = c.traffic * Math.pow(1.3, level - 1);
     }
 
     private selectBuildingAtMouse(raycaster: THREE.Raycaster): number | null {
@@ -351,7 +470,13 @@ export class GameEngine {
         (this.placementMesh.material as THREE.MeshBasicMaterial).color.setHex(BuildingConfigs[this.selectedBuildingToPlace].color || 0x00ffff);
     }
 
-    private spawnBuilding(type: BuildingType, x: number, z: number) {
+    /**
+     * Create a building entity.
+     *
+     * `instant` skips the construction timer — used for the procedural city and
+     * the landmarks, which are meant to be standing when the player arrives.
+     */
+    private spawnBuilding(type: BuildingType, x: number, z: number, instant = false) {
         const eid = addEntity(this.world);
         addComponent(this.world, Position, eid);
         Position.x[eid] = x; Position.y[eid] = 0; Position.z[eid] = z;
@@ -375,6 +500,15 @@ export class GameEngine {
             [BuildingType.SingularityNexus]: 4.5,   // massive landmark
             [BuildingType.GunStore]:         1.5,
             [BuildingType.Landmark]:         3.0,
+            // Phase 3/5/12/19 — these geometries are already at world scale,
+            // so they need far less vertical stretch than the originals.
+            [BuildingType.PowerPlant]:       1.0,
+            [BuildingType.SolarFarm]:        1.0,
+            [BuildingType.FusionPlant]:      1.0,
+            [BuildingType.Housing]:          1.0,
+            [BuildingType.Arcology]:         1.0,
+            [BuildingType.TransitHub]:       1.0,
+            [BuildingType.AGICore]:          1.0,
         };
         VisualSettings.scaleY[eid] = heightScales[type] ?? 2.0;
 
@@ -393,9 +527,97 @@ export class GameEngine {
             EconomyNode.isGlitching[eid] = 0;
             EconomyNode.hallucinationLevel[eid] = 0;
             EconomyNode.age[eid] = 0;
+
+            // Phase 3/4/5/12 — the rest of the input-output table.
+            EconomyNode.energyConsumer[eid] = config.energyC;
+            EconomyNode.energyProducer[eid] = config.energyP;
+            EconomyNode.jobs[eid] = config.jobs;
+            EconomyNode.housing[eid] = config.housing;
+            EconomyNode.traffic[eid] = config.traffic;
+            EconomyNode.roadCapacity[eid] = config.roadCapacity;
+            EconomyNode.agentSlots[eid] = config.agentSlots;
+            EconomyNode.isRenewable[eid] = config.renewable ? 1 : 0;
+            // `efficiency` doubles as the solar flag: 1 means the generation
+            // follows the sun and stops at night. See EconomySystem.aggregate.
+            EconomyNode.efficiency[eid] = type === BuildingType.SolarFarm ? 1 : 0;
+
+            // Construction time scales with cost, so a Core Tower is a
+            // commitment rather than an instant purchase.
+            EconomyNode.online[eid] = instant ? 1 : 0;
+            EconomyNode.buildTimer[eid] = instant
+                ? 0
+                : Math.min(25, 2 + config.cost / 900) * fleetEffects(globalResources).buildTimeMult;
+            EconomyNode.staffing[eid] = 1;
         }
+
+        // Every structure you put up is a place you can walk into.
+        this.renderer.registerBuildingEntrance(type, x, z, config?.name ?? 'FACILITY');
         return eid;
     }
+
+    // ── Persistence (Phase 22) ───────────────────────────────────────
+    // The engine owns the world, so it is the only thing that can collect and
+    // restore it. SaveSystem handles the storage, versioning and failure modes.
+
+    /** Set once the player deploys, so a save records who they were playing. */
+    private playerProfile: SavedPlayer = { name: 'Architect-01', color: 0x00ffff, accessory: 0, suitIndex: 0 };
+
+    /** Entities the player built, which are the only ones worth saving. */
+    private playerBuiltEids = new Set<number>();
+
+    public readonly saveSource: SaveSource = {
+        collectBuildings: () => {
+            const out: SavedBuilding[] = [];
+            for (const eid of this.playerBuiltEids) {
+                out.push({
+                    type: Renderable.type[eid],
+                    x: Position.x[eid],
+                    z: Position.z[eid],
+                    scaleY: VisualSettings.scaleY[eid],
+                    level: EconomyNode.level[eid],
+                    age: EconomyNode.age[eid],
+                    online: EconomyNode.online[eid],
+                    playerBuilt: true,
+                });
+            }
+            return out;
+        },
+        collectParcels: () => {
+            const out: SavedParcel[] = [];
+            for (const p of this.landManager.getOwnedParcels(this.playerProfile.name)) {
+                out.push({ id: p.id, owner: p.owner, hasBuilding: p.buildingEid !== null });
+            }
+            return out;
+        },
+        collectPlayer: () => this.playerProfile,
+    };
+
+    public readonly restoreTarget: RestoreTarget = {
+        clearBuildings: () => {
+            for (const eid of this.playerBuiltEids) removeEntity(this.world, eid);
+            this.playerBuiltEids.clear();
+        },
+        restoreBuilding: (b: SavedBuilding) => {
+            // Restored buildings come back finished — they were finished when
+            // the player closed the tab.
+            const eid = this.spawnBuilding(b.type as BuildingType, b.x, b.z, true);
+            EconomyNode.level[eid] = Math.max(1, b.level);
+            EconomyNode.age[eid] = b.age;
+            VisualSettings.scaleY[eid] = b.scaleY;
+            this.applyLevelStats(eid, b.type as BuildingType, EconomyNode.level[eid]);
+            this.playerBuiltEids.add(eid);
+        },
+        restoreParcels: (parcels: SavedParcel[]) => {
+            for (const p of parcels) {
+                if (p.owner) this.landManager.forceOwn(p.id, p.owner);
+            }
+        },
+        restorePlayer: (p: SavedPlayer) => { this.playerProfile = p; },
+    };
+
+    public saveNow() { saveGame(this.saveSource); }
+    public loadNow(): boolean { return loadGame(this.restoreTarget); }
+    public hasSavedCity(): boolean { return hasSave(); }
 
     public start() { this.lastTime = performance.now(); this.loop(this.lastTime); }
     public destroy() { this.renderer.dispose(); this.selectedEntity = null; }
@@ -405,7 +627,14 @@ export class GameEngine {
         const dt = (time - this.lastTime) / 1000;
         this.lastTime = time;
         try {
+            // Order matters: the economy resolves the city's numbers, then the
+            // systems that read them decide what happened this tick.
             economySystem(this.world, dt);
+            eventSystem(globalResources, dt);
+            missionSystem(globalResources);
+            endgameSystem(globalResources);
+            autosaveTick(this.saveSource, dt);
+
             if (this.ui.advisor) this.ui.advisor.update(time / 1000);
             this.updateCitizenInteractions(dt);
             this.updateMarketLabels();
